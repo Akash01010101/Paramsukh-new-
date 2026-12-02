@@ -12,7 +12,7 @@ const transactionSchema = new mongoose.Schema({
   },
   source: {
     type: String,
-    enum: ['membership', 'order', 'event', 'counseling', 'podcast', 'donation', 'admin_grant'],
+    enum: ['membership', 'course', 'order', 'event', 'counseling', 'podcast', 'donation', 'admin_grant'],
     required: true,
     index: true
   },

@@ -43,12 +43,26 @@ export interface Cart {
     };
 }
 
+export interface AvailableCoupon {
+    _id: string;
+    code: string;
+    description?: string;
+    discountType: 'percentage' | 'fixed';
+    discountValue: number;
+    maxDiscount?: number;
+    minOrderValue?: number;
+    applicableOn?: string;
+    endDate?: string;
+}
+
 interface CartState {
     cart: Cart | null;
+    availableCoupons: AvailableCoupon[];
     isLoading: boolean;
     error: string | null;
 
     fetchCart: () => Promise<void>;
+    fetchAvailableCoupons: () => Promise<void>;
     addToCart: (productId: string, quantity?: number, variant?: string) => Promise<boolean>;
     updateCartItem: (itemId: string, quantity: number) => Promise<void>;
     removeFromCart: (itemId: string) => Promise<void>;
@@ -60,8 +74,20 @@ interface CartState {
 
 export const useCartStore = create<CartState>((set, get) => ({
     cart: null,
+    availableCoupons: [],
     isLoading: false,
     error: null,
+
+    fetchAvailableCoupons: async () => {
+        try {
+            const response = await apiClient.get(`${API_URL}/coupons/available`);
+            if (response.data?.success && Array.isArray(response.data?.coupons)) {
+                set({ availableCoupons: response.data.coupons });
+            }
+        } catch {
+            // ignore silently for guest or empty state
+        }
+    },
 
     fetchCart: async () => {
         set({ isLoading: true, error: null });

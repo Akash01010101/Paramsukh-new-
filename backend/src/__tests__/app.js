@@ -24,6 +24,9 @@ import notificationsRoutes from '../routes/notifications/notificationsRoute.js';
 import membershipPlanRoutes from '../routes/membership/membershipPlanRoute.js';
 import configRoutes from '../routes/config/configRoute.js';
 import adminCouponRoutes from '../routes/coupons/admin.coupons.routes.js';
+import counselingRoutes from '../routes/counseling/counselingRoute.js';
+import { protectedRoutes } from '../middleware/protectedRoutes.js';
+import { getAvailableCoupons } from '../controller/coupons/admin.coupons.controller.js';
 
 const createTestApp = () => {
   const app = express();
@@ -35,6 +38,8 @@ const createTestApp = () => {
 
   app.use('/api/auth', apiRoutes);
   app.use('/api/admin/coupons', adminCouponRoutes);
+  app.get('/api/coupons/available', protectedRoutes, getAvailableCoupons);
+  app.use('/api/counseling', counselingRoutes);
   app.use('/api/admin', adminRoutes);
   app.use('/api/user', userRoutes);
   app.use('/api/courses', coursesRoutes);

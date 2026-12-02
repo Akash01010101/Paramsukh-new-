@@ -5,13 +5,27 @@ import { sendNotification } from '../notifications/notifications.controller.js';
 import { verifyRazorpaySignature, createRefund, fetchPaymentDetails } from '../../services/razorpayService.js';
 import { recordTransaction } from '../../services/transaction.service.js';
 import { sendCounselingBookingEmail } from '../../services/emailService.js';
+import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 import mongoose from 'mongoose';
 export const getAllServices = async (req, res) => {
   try {
-    const services = await CounselingService.find({ isActive: true });
+    const services = await CounselingService.find({ isActive: true })
+      .populate('requiredMemberships', 'title slug');
+    const userId = req.user?._id;
+    const enriched = await Promise.all(
+      services.map(async (s) => {
+        const obj = s.toObject();
+        let isLocked = false;
+        if (obj.accessType === 'membership' && (obj.requiredMemberships || []).length > 0) {
+          const check = await hasAnyRequiredMembership(userId, obj.requiredMemberships);
+          isLocked = !check.hasAccess;
+        }
+        return { ...obj, isLocked };
+      })
+    );
     res.status(200).json({
       success: true,
-      data: { services }
+      data: { services: enriched }
     });
   } catch (error) {
     console.error('Get Counseling Services Error:', error);
@@ -26,7 +40,9 @@ export const getAllServices = async (req, res) => {
 export const getAllServicesAdmin = async (req, res) => {
   try {
     console.log('📋 Fetching all counseling services (Admin)...');
-    const services = await CounselingService.find({}).sort({ createdAt: -1 });
+    const services = await CounselingService.find({})
+      .populate('requiredMemberships', 'title slug')
+      .sort({ createdAt: -1 });
     
     console.log(`✅ Found ${services.length} counseling services`);
     
@@ -50,9 +66,16 @@ export const getAllServicesAdmin = async (req, res) => {
 
 export const createService = async (req, res) => {
   try {
-    const { title, description, counselorName, counselorImage, category, duration, price, currencyCode, isActive, onlineMeetingLink, meetingPlatform, meetingPassword, availableSlots } = req.body;
+    const { title, description, counselorName, counselorImage, category, duration, price, currencyCode, isFree, accessType, requiredMemberships, isActive, onlineMeetingLink, meetingPlatform, meetingPassword, availableSlots } = req.body;
+    const resolvedAccessType = accessType || (isFree ? 'free' : 'paid');
+    const resolvedMemberships = resolvedAccessType === 'membership' && Array.isArray(requiredMemberships) ? requiredMemberships : [];
     const service = await CounselingService.create({
-      title, description, counselorName, counselorImage, category, duration, price, currencyCode: currencyCode || 'INR',
+      title, description, counselorName, counselorImage, category, duration,
+      price: resolvedAccessType === 'paid' ? (Number(price) || 0) : 0,
+      currencyCode: currencyCode || 'INR',
+      isFree: resolvedAccessType === 'free' || Boolean(isFree),
+      accessType: resolvedAccessType,
+      requiredMemberships: resolvedMemberships,
       isActive: typeof isActive === 'boolean' ? isActive : true,
       onlineMeetingLink, meetingPlatform, meetingPassword, availableSlots,
     });
@@ -72,10 +95,16 @@ export const createService = async (req, res) => {
 
 export const updateService = async (req, res) => {
   try {
-    const allowed = ['title', 'description', 'counselorName', 'counselorImage', 'category', 'duration', 'price', 'currencyCode', 'isActive', 'onlineMeetingLink', 'meetingPlatform', 'meetingPassword', 'availableSlots'];
+    const allowed = ['title', 'description', 'counselorName', 'counselorImage', 'category', 'duration', 'price', 'currencyCode', 'isFree', 'accessType', 'requiredMemberships', 'isActive', 'onlineMeetingLink', 'meetingPlatform', 'meetingPassword', 'availableSlots'];
     const update = {};
     for (const key of allowed) {
       if (req.body[key] !== undefined) update[key] = req.body[key];
+    }
+    if (update.accessType && update.accessType !== 'membership') {
+      update.requiredMemberships = [];
+    }
+    if (update.accessType === 'free' || update.accessType === 'membership') {
+      update.price = 0;
     }
     const service = await CounselingService.findByIdAndUpdate(req.params.id, update, {
       new: true,
@@ -261,9 +290,21 @@ export const bookCounseling = async (req, res) => {
       });
     }
 
+    // Check membership restriction if configured
+    if (service.accessType === 'membership' && (service.requiredMemberships || []).length > 0) {
+      const memCheck = await hasAnyRequiredMembership(userId, service.requiredMemberships);
+      if (!memCheck.hasAccess) {
+        return res.status(403).json({
+          success: false,
+          message: 'This counseling service requires an eligible membership plan.',
+          upgradeRequired: true,
+        });
+      }
+    }
+
     // Determine if booking is free or paid
     const servicePrice = Number(service.price) || 0;
-    const isFree = Boolean(service.isFree || servicePrice === 0);
+    const isFree = Boolean(service.isFree || service.accessType === 'free' || service.accessType === 'membership' || servicePrice === 0);
     const bookingAmount = isFree ? 0 : servicePrice;
 
     // Security check: Validate that the client isn't forcing a 0 amount for a paid service

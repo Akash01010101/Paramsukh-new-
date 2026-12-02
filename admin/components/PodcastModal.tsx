@@ -79,8 +79,8 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
             setFormData({
                 ...podcast,
                 source: normalizedSource,
-                accessType: isYoutube ? 'free' : (podcast.accessType || 'free'),
-                requiredMemberships: isYoutube ? [] : (podcast.requiredMemberships || []),
+                accessType: isYoutube && podcast.accessType === 'paid' ? 'free' : (podcast.accessType || 'free'),
+                requiredMemberships: (podcast.requiredMemberships || []).map((m: any) => typeof m === 'string' ? m : m?._id).filter(Boolean),
                 price: isYoutube ? 0 : (podcast.price || 0),
                 currencyCode: podcast.currencyCode || 'INR',
             });
@@ -112,7 +112,9 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
         try {
             const response = await apiClient.get('/api/membership-plans');
             if (response.data?.success) {
-                setMemberships(response.data.data.plans || []);
+                const raw = response.data.data;
+                const list = Array.isArray(raw) ? raw : (raw?.plans || []);
+                setMemberships(list.filter((p: any) => p.status !== 'archived'));
             }
         } catch (error) {
             console.error('Error fetching memberships:', error);
@@ -192,11 +194,15 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
         try {
             const payload: Podcast = { ...formData };
 
-            // YouTube podcasts are always free.
+            // YouTube podcasts cannot be pay-per-item ('paid'), but can be 'free' or 'membership'.
             if (payload.source === 'youtube') {
-                payload.accessType = 'free';
+                if (payload.accessType === 'paid') {
+                    payload.accessType = 'free';
+                }
                 payload.price = 0;
-                payload.requiredMemberships = [];
+                if (payload.accessType !== 'membership') {
+                    payload.requiredMemberships = [];
+                }
             }
 
             // Validation
@@ -455,18 +461,12 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                             <select
                                 value={formData.accessType}
                                 onChange={(e) => setFormData({ ...formData, accessType: e.target.value as any })}
-                                disabled={formData.source === 'youtube'}
                                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-black"
                             >
                                 <option value="free">🔓 Free (Everyone)</option>
-                                <option value="membership">🔐 Membership Only</option>
-                                <option value="paid">💰 Paid</option>
+                                <option value="membership">🔐 Selected Memberships Only</option>
+                                {formData.source !== 'youtube' && <option value="paid">💰 Paid</option>}
                             </select>
-                            {formData.source === 'youtube' && (
-                                <p className="text-xs text-gray-500 mt-1">
-                                    YouTube podcasts are always free.
-                                </p>
-                            )}
                         </div>
 
                         {/* Price (for paid podcasts) */}

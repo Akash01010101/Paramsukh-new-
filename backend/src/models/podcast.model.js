@@ -82,9 +82,13 @@ const podcastSchema = new mongoose.Schema({
 // Validate that YouTube URL is provided when source is youtube
 podcastSchema.pre('save', function(next) {
     if (this.source === 'youtube') {
-        this.accessType = 'free';
+        if (this.accessType === 'paid') {
+            this.accessType = 'free';
+        }
         this.price = 0;
-        this.requiredMemberships = [];
+        if (this.accessType !== 'membership') {
+            this.requiredMemberships = [];
+        }
         this.videoUrl = '';
     } else if (this.source === 'local') {
         this.youtubeUrl = '';
@@ -114,9 +118,13 @@ podcastSchema.pre('findOneAndUpdate', function(next) {
     const accessType = target.accessType;
 
     if (source === 'youtube') {
-        target.accessType = 'free';
+        if (target.accessType === 'paid') {
+            target.accessType = 'free';
+        }
         target.price = 0;
-        target.requiredMemberships = [];
+        if (target.accessType !== 'membership') {
+            target.requiredMemberships = [];
+        }
         target.videoUrl = '';
     } else if (source === 'local') {
         target.youtubeUrl = '';

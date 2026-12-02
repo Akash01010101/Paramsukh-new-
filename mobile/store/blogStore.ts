@@ -8,6 +8,9 @@ export interface Blog {
     content: string;
     imageUrl?: string;
     author: string;
+    accessType?: 'free' | 'membership';
+    requiredMemberships?: string[];
+    isLocked?: boolean;
     createdAt: string;
     updatedAt: string;
 }

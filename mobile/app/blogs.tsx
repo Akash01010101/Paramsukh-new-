@@ -12,7 +12,7 @@ export default function BlogsScreen() {
   const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: 'colors.background',
+    backgroundColor: colors.background,
   },
   header: {
     flexDirection: 'row',
@@ -22,7 +22,7 @@ export default function BlogsScreen() {
     paddingVertical: 16,
     borderBottomWidth: 1,
     borderBottomColor: '#F4F3EB',
-    backgroundColor: 'colors.surface',
+    backgroundColor: colors.surface,
   },
   backButton: {
     width: 40,
@@ -30,7 +30,7 @@ export default function BlogsScreen() {
     borderRadius: 20,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'colors.background',
+    backgroundColor: colors.background,
   },
   headerTitle: {
     fontSize: 20,
@@ -50,7 +50,7 @@ export default function BlogsScreen() {
     paddingBottom: 40,
   },
   blogCard: {
-    backgroundColor: 'colors.surface',
+    backgroundColor: colors.surface,
     borderRadius: 24,
     overflow: 'hidden',
     marginBottom: 20,
@@ -171,9 +171,33 @@ export default function BlogsScreen() {
           )}
         </View>
         <View style={styles.cardContent}>
-          <Text style={styles.blogTitle} numberOfLines={2}>
-            {item.title}
-          </Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+            <Text style={[styles.blogTitle, { flex: 1 }]} numberOfLines={2}>
+              {item.title}
+            </Text>
+            {item.accessType === 'membership' && (
+              <View
+                style={{
+                  backgroundColor: item.isLocked ? '#FEF3C7' : '#ECFDF5',
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: 10,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <Ionicons
+                  name={item.isLocked ? 'lock-closed' : 'checkmark-circle'}
+                  size={11}
+                  color={item.isLocked ? '#B45309' : '#047857'}
+                />
+                <Text style={{ fontSize: 10, fontWeight: '700', color: item.isLocked ? '#B45309' : '#047857' }}>
+                  {item.isLocked ? 'MEMBERS ONLY' : 'UNLOCKED'}
+                </Text>
+              </View>
+            )}
+          </View>
           <View style={styles.metaRow}>
             <Text style={styles.blogAuthor}>By {item.author}</Text>
             <Text style={styles.bullet}>•</Text>

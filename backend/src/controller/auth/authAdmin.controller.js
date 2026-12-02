@@ -58,7 +58,9 @@ export const loginAdmin = async (req, res) => {
                     name: admin.name,
                     email: admin.email,
                     role: admin.role,
+                    roleLabel: admin.roleLabel || '',
                     permissions: admin.permissions,
+                    operationPermissions: admin.operationPermissions || {},
                 },
             });
         } else {
@@ -141,7 +143,9 @@ export const verifyGoogleAndIssueToken = async (req, res) => {
                 name: admin.name,
                 email: admin.email,
                 role: admin.role,
+                roleLabel: admin.roleLabel || '',
                 permissions: admin.permissions || [],
+                operationPermissions: admin.operationPermissions || {},
             },
         });
     } catch (error) {
@@ -157,7 +161,7 @@ export const verifyGoogleAndIssueToken = async (req, res) => {
 // @route   POST /api/admin/users
 // @access  Private (Super Admin)
 export const createAdmin = async (req, res) => {
-    const { name, email, password, role, permissions } = req.body;
+    const { name, email, password, role, roleLabel, permissions, operationPermissions } = req.body;
 
     try {
         const adminExists = await Admin.findOne({ email });
@@ -170,7 +174,9 @@ export const createAdmin = async (req, res) => {
             name: name || email?.split('@')[0] || 'Admin',
             email,
             role: role || 'admin',
+            roleLabel: roleLabel || '',
             permissions: permissions || [],
+            operationPermissions: operationPermissions && typeof operationPermissions === 'object' ? operationPermissions : {},
         };
         if (password && String(password).trim()) {
             createPayload.password = password;
@@ -187,7 +193,9 @@ export const createAdmin = async (req, res) => {
                     name: admin.name,
                     email: admin.email,
                     role: admin.role,
+                    roleLabel: admin.roleLabel || '',
                     permissions: admin.permissions,
+                    operationPermissions: admin.operationPermissions || {},
                 },
             });
         } else {
@@ -214,7 +222,7 @@ export const getAllAdmins = async (req, res) => {
 // @route   PUT /api/admin/users/:id
 // @access  Private (Super Admin)
 export const updateAdmin = async (req, res) => {
-    const { name, email, role, permissions, isActive } = req.body;
+    const { name, email, role, roleLabel, permissions, operationPermissions, isActive } = req.body;
 
     try {
         const admin = await Admin.findById(req.params.id);
@@ -222,6 +230,7 @@ export const updateAdmin = async (req, res) => {
         if (admin) {
             admin.name = name || admin.name;
             admin.email = email || admin.email;
+            if (typeof roleLabel !== 'undefined') admin.roleLabel = roleLabel;
             if (role) {
                 if (admin.role === 'super_admin' && role !== 'super_admin') {
                     return res.status(403).json({ success: false, message: 'Cannot change super admin role' });
@@ -229,6 +238,10 @@ export const updateAdmin = async (req, res) => {
                 admin.role = role;
             }
             if (permissions) admin.permissions = permissions;
+            if (operationPermissions && typeof operationPermissions === 'object') {
+                admin.operationPermissions = operationPermissions;
+                admin.markModified('operationPermissions');
+            }
             if (typeof isActive !== 'undefined') admin.isActive = isActive;
 
             // Only allow updating password if provided explicitly? Maybe separate route.
@@ -243,7 +256,9 @@ export const updateAdmin = async (req, res) => {
                     name: updatedAdmin.name,
                     email: updatedAdmin.email,
                     role: updatedAdmin.role,
+                    roleLabel: updatedAdmin.roleLabel || '',
                     permissions: updatedAdmin.permissions,
+                    operationPermissions: updatedAdmin.operationPermissions || {},
                     isActive: updatedAdmin.isActive,
                 },
             });
@@ -338,7 +353,9 @@ export const refreshTokenAdmin = async (req, res) => {
                 name: admin.name,
                 email: admin.email,
                 role: admin.role,
+                roleLabel: admin.roleLabel || '',
                 permissions: admin.permissions,
+                operationPermissions: admin.operationPermissions || {},
             },
         });
     } catch (error) {

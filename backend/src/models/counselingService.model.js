@@ -60,6 +60,15 @@ const counselingServiceSchema = new mongoose.Schema({
         type: Boolean,
         default: false
     },
+    accessType: {
+        type: String,
+        enum: ['free', 'membership', 'paid'],
+        default: 'paid'
+    },
+    requiredMemberships: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'MembershipPlan'
+    }],
     isActive: {
         type: Boolean,
         default: true

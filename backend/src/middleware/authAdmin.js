@@ -76,3 +76,22 @@ export const restrictTo = (...permissions) => {
         next();
     };
 };
+
+// Middleware to restrict access by granular module + operation ('view' | 'create' | 'edit' | 'delete')
+export const restrictOperation = (moduleKey, operation = 'view') => {
+    return (req, res, next) => {
+        if (!req.admin) {
+            return res.status(401).json({ success: false, message: 'Not authorized' });
+        }
+        if (req.admin.role === 'super_admin') {
+            return next();
+        }
+        if (typeof req.admin.hasOperationPermission === 'function' && req.admin.hasOperationPermission(moduleKey, operation)) {
+            return next();
+        }
+        return res.status(403).json({
+            success: false,
+            message: `You do not have ${operation} permission for ${moduleKey}`
+        });
+    };
+};

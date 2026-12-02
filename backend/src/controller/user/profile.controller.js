@@ -182,6 +182,10 @@ export const updateProfile = async (req, res) => {
       });
 
       await assessment.save();
+      await User.findByIdAndUpdate(userId, {
+        _cachedRecs: null,
+        _cachedRecsAt: null,
+      });
     } else {
       assessment = await Assessment.findOne({ user: userId });
     }

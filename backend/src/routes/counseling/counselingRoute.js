@@ -1,6 +1,6 @@
 import express from 'express';
-import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { protectedRoutes, optionalUserAuth } from '../../middleware/protectedRoutes.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { bookingLimiter } from '../../middleware/rateLimiter.js';
 import { sanitizePostContent } from '../../middleware/sanitizeInput.js';
 import {
@@ -39,7 +39,7 @@ const router = express.Router();
 // ========================================
 // Public Routes
 // ========================================
-router.get('/services', getAllServices);
+router.get('/services', optionalUserAuth, getAllServices);
 router.get('/availability', protectedRoutes, getAvailability);
 
 // ========================================
@@ -47,10 +47,10 @@ router.get('/availability', protectedRoutes, getAvailability);
 // ========================================
 
 // Service Management (MUST be before /admin/:id wildcard)
-router.get('/admin/services', adminAuth, getAllServicesAdmin);
-router.post('/admin/services', adminAuth, createService);
-router.put('/admin/services/:id', adminAuth, updateService);
-router.delete('/admin/services/:id', adminAuth, deleteService);
+router.get('/admin/services', adminAuth, requireAdminOperation('counseling', 'view'), getAllServicesAdmin);
+router.post('/admin/services', adminAuth, requireAdminOperation('counseling', 'create'), createService);
+router.put('/admin/services/:id', adminAuth, requireAdminOperation('counseling', 'edit'), updateService);
+router.delete('/admin/services/:id', adminAuth, requireAdminOperation('counseling', 'delete'), deleteService);
 
 // Cleanup & Automation (MUST be before /admin/:id wildcard)
 router.post('/admin/cleanup-expired', adminAuth, triggerCleanupExpired);

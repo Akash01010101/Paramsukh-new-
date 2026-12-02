@@ -9,8 +9,13 @@ import {
   Alert,
   Platform,
   TextInput,
+  ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import apiClient from '../utils/apiClient';
+import { useAuthStore } from '../store/authStore';
+import { useRecommendationStore } from '../store/recommendationStore';
 
 interface AssessmentModalProps {
   visible: boolean;
@@ -20,6 +25,7 @@ interface AssessmentModalProps {
 
 export default function AssessmentModal({ visible, onClose, onComplete }: AssessmentModalProps) {
   const [answers, setAnswers] = useState<Record<string, string>>({});
+  const [submitting, setSubmitting] = useState(false);
   const [textInputs, setTextInputs] = useState({
     number: '',
     age: '',
@@ -83,6 +89,35 @@ export default function AssessmentModal({ visible, onClose, onComplete }: Assess
     setTextInputs({ ...textInputs, [fieldId]: value });
   };
 
+  const submitToBackendAndComplete = async () => {
+    const payload = { ...answers, ...textInputs };
+    setSubmitting(true);
+    try {
+      const parsedAge = textInputs.age ? parseInt(textInputs.age, 10) : undefined;
+      await apiClient.put('/api/user/profile', {
+        ...(parsedAge && !Number.isNaN(parsedAge) ? { age: parsedAge } : {}),
+        ...(textInputs.occupation.trim() ? { occupation: textInputs.occupation.trim() } : {}),
+        ...(textInputs.location.trim() ? { location: textInputs.location.trim() } : {}),
+        physicalIssue: answers.physical_issue === 'Yes',
+        specialDiseaseIssue: answers.special_disease_issue === 'Yes',
+        relationshipIssue: answers.relationship_issue === 'Yes',
+        financialIssue: answers.financial_issue === 'Yes',
+        mentalHealthIssue: answers.emotional_issue === 'Yes',
+        spiritualGrowth: answers.spiritual_issue === 'Yes',
+      });
+      await AsyncStorage.setItem('assessment_answers', JSON.stringify(payload));
+      await useAuthStore.getState().fetchCurrentUser();
+      useRecommendationStore.getState().fetchRecommendations(true).catch(() => {});
+    } catch (err) {
+      console.error('Failed to sync assessment modal to backend:', err);
+    } finally {
+      setSubmitting(false);
+    }
+    onComplete(payload);
+    setAnswers({});
+    setTextInputs({ number: '', age: '', occupation: '', location: '' });
+  };
+
   const handleSubmit = () => {
     const answeredCount = Object.keys(answers).length;
     const filledTextInputs = Object.values(textInputs).filter(val => val.trim() !== '').length;
@@ -98,17 +133,13 @@ export default function AssessmentModal({ visible, onClose, onComplete }: Assess
           {
             text: 'Submit',
             onPress: () => {
-              onComplete({ ...answers, ...textInputs });
-              setAnswers({});
-              setTextInputs({ number: '', age: '', occupation: '', location: '' });
+              void submitToBackendAndComplete();
             },
           },
         ]
       );
     } else {
-      onComplete({ ...answers, ...textInputs });
-      setAnswers({});
-      setTextInputs({ number: '', age: '', occupation: '', location: '' });
+      void submitToBackendAndComplete();
     }
   };
 

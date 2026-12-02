@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
 import { X } from 'lucide-react';
+import MembershipAccessSelector from '@/components/MembershipAccessSelector';
 
 interface EventModalProps {
     isOpen: boolean;
@@ -33,6 +34,8 @@ export default function EventModal({ isOpen, onClose, event, onSuccess }: EventM
         onlineMeetingLink: '',
         category: '',
         tags: [] as string[],
+        accessType: 'free' as 'free' | 'membership' | 'paid',
+        requiredMemberships: [] as string[],
         isPaid: false,
         price: 0,
         currency: 'INR',
@@ -79,6 +82,10 @@ export default function EventModal({ isOpen, onClose, event, onSuccess }: EventM
                     onlineMeetingLink: event.onlineMeetingLink || '',
                     category: event.category || '',
                     tags: event.tags || [],
+                    accessType: (event.accessType || (event.isPaid ? 'paid' : 'free')) as 'free' | 'membership' | 'paid',
+                    requiredMemberships: Array.isArray(event.requiredMemberships)
+                        ? event.requiredMemberships.map((m: any) => (typeof m === 'string' ? m : m?._id)).filter(Boolean)
+                        : [],
                     isPaid: event.isPaid || false,
                     price: event.price || 0,
                     currency: event.currency || 'INR',
@@ -114,6 +121,8 @@ export default function EventModal({ isOpen, onClose, event, onSuccess }: EventM
                     onlineMeetingLink: '',
                     category: '',
                     tags: [],
+                    accessType: 'free',
+                    requiredMemberships: [],
                     isPaid: false,
                     price: 0,
                     currency: 'INR',
@@ -534,24 +543,31 @@ export default function EventModal({ isOpen, onClose, event, onSuccess }: EventM
                             </div>
                         </div>
 
-                        {/* Pricing */}
+                        {/* Access & Pricing */}
                         <div>
-                            <h4 className="text-md font-semibold text-gray-900 mb-3">Pricing</h4>
-                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                <div className="md:col-span-2">
-                                    <label className="flex items-center gap-2">
-                                        <input
-                                            type="checkbox"
-                                            checked={formData.isPaid}
-                                            onChange={(e) => setFormData({ ...formData, isPaid: e.target.checked })}
-                                            className="w-4 h-4 text-blue-600 rounded"
-                                        />
-                                        <span className="text-sm font-medium text-gray-700">This is a paid event</span>
-                                    </label>
-                                </div>
+                            <h4 className="text-md font-semibold text-gray-900 mb-3">Access & Pricing</h4>
+                            <div className="space-y-4">
+                                <MembershipAccessSelector
+                                    accessType={formData.accessType}
+                                    requiredMemberships={formData.requiredMemberships}
+                                    allowPaid={true}
+                                    paidLabel="Paid Event (Ticket Purchase)"
+                                    onAccessTypeChange={(val) =>
+                                        setFormData({
+                                            ...formData,
+                                            accessType: val,
+                                            isPaid: val === 'paid',
+                                            price: val === 'paid' ? formData.price : 0,
+                                            requiredMemberships: val === 'membership' ? formData.requiredMemberships : []
+                                        })
+                                    }
+                                    onMembershipsChange={(ids) =>
+                                        setFormData({ ...formData, requiredMemberships: ids })
+                                    }
+                                />
 
-                                {formData.isPaid && (
-                                    <>
+                                {(formData.accessType === 'paid' || formData.isPaid) && (
+                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div>
                                             <label className="block text-sm font-medium text-gray-700 mb-1">
                                                 Price
@@ -578,7 +594,7 @@ export default function EventModal({ isOpen, onClose, event, onSuccess }: EventM
                                                 <option value="EUR">EUR</option>
                                             </select>
                                         </div>
-                                    </>
+                                    </div>
                                 )}
                             </div>
                         </div>

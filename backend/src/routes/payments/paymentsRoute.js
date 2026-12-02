@@ -10,6 +10,8 @@ import {
   getAdminMembershipPaymentLinks,
   confirmMembershipPaymentLink,
   syncMembershipFromRazorpay,
+  createCoursePaymentLink,
+  confirmCoursePaymentLink,
   createBookingOrder,
   createBookingPaymentLink,
   confirmBookingPaymentLink,
@@ -43,6 +45,10 @@ router.get('/admin/membership-links', adminAuth, getAdminMembershipPaymentLinks)
 // Confirm payment link status and activate (fallback for local dev when webhook can't reach)
 // POST /api/payments/membership-link/confirm
 router.post('/membership-link/confirm', protectedRoutes, paymentLimiter, confirmMembershipPaymentLink);
+
+// Standalone course purchase payment link & confirmation
+router.post('/course-link', protectedRoutes, paymentLimiter, createCoursePaymentLink);
+router.post('/course-link/confirm', protectedRoutes, paymentLimiter, confirmCoursePaymentLink);
 
 // Sync membership from Razorpay (find paid link for this user and activate – e.g. "I already paid")
 // POST /api/payments/sync-membership

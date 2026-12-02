@@ -151,6 +151,14 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  _cachedRecs: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
+  _cachedRecsAt: {
+    type: Date,
+    default: null
+  },
 
   // Onboarding tracking
   onboardingCompleted: {

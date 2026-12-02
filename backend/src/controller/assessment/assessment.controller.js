@@ -144,6 +144,12 @@ export const submitAssessment = async (req, res) => {
       assessment.spiritualGrowthDetails = spiritualGrowthDetails || '';
 
       await assessment.save();
+      await User.findByIdAndUpdate(userId, {
+        assessmentCompleted: true,
+        assessmentCompletedAt: Date.now(),
+        _cachedRecs: null,
+        _cachedRecsAt: null,
+      });
 
       return res.status(200).json({
         success: true,
@@ -185,10 +191,12 @@ export const submitAssessment = async (req, res) => {
 
     await assessment.save();
 
-    // Update user's assessment completion status
+    // Update user's assessment completion status & invalidate recommendation cache
     await User.findByIdAndUpdate(userId, {
       assessmentCompleted: true,
-      assessmentCompletedAt: Date.now()
+      assessmentCompletedAt: Date.now(),
+      _cachedRecs: null,
+      _cachedRecsAt: null,
     });
 
     res.status(201).json({
@@ -253,7 +261,8 @@ export const getRecommendations = async (req, res) => {
     }
 
     const THIRTY_MIN = 30 * 60 * 1000;
-    if (req.user._cachedRecs && req.user._cachedRecsAt && (Date.now() - req.user._cachedRecsAt) < THIRTY_MIN) {
+    const forceRefresh = req.query.refresh === 'true' || req.query.refresh === '1';
+    if (!forceRefresh && req.user._cachedRecs && req.user._cachedRecsAt && (Date.now() - new Date(req.user._cachedRecsAt).getTime()) < THIRTY_MIN) {
       return res.status(200).json({ success: true, recommendations: req.user._cachedRecs, cached: true });
     }
 

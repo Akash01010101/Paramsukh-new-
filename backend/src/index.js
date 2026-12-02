@@ -32,6 +32,8 @@ import chatRoutes from './routes/chat/chatRoute.js';
 import blogRoutes from './routes/blog/blogRoute.js';
 import configRoutes from './routes/config/configRoute.js';
 import adminCouponRoutes from './routes/coupons/admin.coupons.routes.js';
+import { getAvailableCoupons } from './controller/coupons/admin.coupons.controller.js';
+import { protectedRoutes } from './middleware/protectedRoutes.js';
 
 import donationsRoutes from './routes/donations/donationsRoute.js';
 import supportRoutes from './routes/support/supportRoute.js';
@@ -177,6 +179,7 @@ app.use('/uploads', express.static(path.join(__dirname, '..', 'public', 'uploads
 // Routes
 app.use('/api/auth', apiRoutes);
 app.use('/api/admin/coupons', adminCouponRoutes);
+app.get('/api/coupons/available', protectedRoutes, getAvailableCoupons);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', coursesRoutes);
 app.use('/api/events', eventsRoutes);

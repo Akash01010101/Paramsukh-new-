@@ -5,6 +5,7 @@ import { X, Upload, Loader2, Link as LinkIcon, Image as ImageIcon } from 'lucide
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
 import Image from 'next/image';
+import MembershipAccessSelector from './MembershipAccessSelector';
 
 interface Blog {
     _id?: string;
@@ -12,6 +13,8 @@ interface Blog {
     content: string;
     imageUrl?: string;
     author: string;
+    accessType?: 'free' | 'membership';
+    requiredMemberships?: string[];
 }
 
 interface BlogModalProps {
@@ -31,6 +34,8 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
         content: '',
         imageUrl: '',
         author: 'Admin',
+        accessType: 'free',
+        requiredMemberships: [],
     });
 
     useEffect(() => {
@@ -40,6 +45,8 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
                 content: blog.content || '',
                 imageUrl: blog.imageUrl || '',
                 author: blog.author || 'Admin',
+                accessType: blog.accessType === 'membership' ? 'membership' : 'free',
+                requiredMemberships: (blog.requiredMemberships || []).map((m: any) => typeof m === 'string' ? m : m?._id).filter(Boolean),
             });
             setImageUploadType('url');
         } else {
@@ -48,6 +55,8 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
                 content: '',
                 imageUrl: '',
                 author: 'Admin',
+                accessType: 'free',
+                requiredMemberships: [],
             });
             setImageUploadType('file');
         }
@@ -260,6 +269,13 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
                                 placeholder="Write blog content here..."
                             />
                         </div>
+
+                        <MembershipAccessSelector
+                            accessType={formData.accessType || 'free'}
+                            requiredMemberships={formData.requiredMemberships || []}
+                            onAccessTypeChange={(val) => setFormData({ ...formData, accessType: val === 'membership' ? 'membership' : 'free', requiredMemberships: val === 'membership' ? formData.requiredMemberships : [] })}
+                            onMembershipsChange={(ids) => setFormData({ ...formData, requiredMemberships: ids })}
+                        />
                     </div>
 
                     <div className="flex items-center justify-end gap-3 pt-6 border-t border-gray-100">

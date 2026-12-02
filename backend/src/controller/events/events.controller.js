@@ -1,5 +1,6 @@
 import { Event } from '../../models/event.models.js';
 import { escapeRegex } from '../../utils/sanitizeUtils.js';
+import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 
 /**
  * Create a new event
@@ -29,6 +30,8 @@ export const createEvent = async (req, res) => {
       category,
       tags,
       isPaid,
+      accessType,
+      requiredMemberships,
       price,
       currency,
       earlyBirdPrice,
@@ -78,8 +81,10 @@ export const createEvent = async (req, res) => {
       coordinates,
       category,
       tags,
-      isPaid,
-      price,
+      isPaid: (accessType === 'paid' ? true : (accessType === 'free' || accessType === 'membership' ? false : isPaid)),
+      accessType: accessType || (isPaid ? 'paid' : 'free'),
+      requiredMemberships: (accessType || (isPaid ? 'paid' : 'free')) === 'membership' && Array.isArray(requiredMemberships) ? requiredMemberships : [],
+      price: (accessType || (isPaid ? 'paid' : 'free')) === 'paid' ? price : 0,
       currency,
       earlyBirdPrice,
       earlyBirdEndDate: earlyBirdEndDate ? new Date(earlyBirdEndDate) : null,
@@ -201,6 +206,7 @@ export const getAllEvents = async (req, res) => {
     // Execute query
     const [events, totalCount] = await Promise.all([
       Event.find(query)
+        .populate('requiredMemberships', 'title slug')
         .sort(sortOptions)
         .skip(skip)
         .limit(limitNum)
@@ -208,12 +214,25 @@ export const getAllEvents = async (req, res) => {
       Event.countDocuments(query)
     ]);
 
+    const userId = req.user?._id;
+    const enrichedEvents = await Promise.all(
+      events.map(async (ev) => {
+        const obj = ev.toObject();
+        let isLocked = false;
+        if (obj.accessType === 'membership' && (obj.requiredMemberships || []).length > 0) {
+          const check = await hasAnyRequiredMembership(userId, obj.requiredMemberships);
+          isLocked = !check.hasAccess;
+        }
+        return { ...obj, isLocked };
+      })
+    );
+
     const totalPages = Math.ceil(totalCount / limitNum);
 
     return res.status(200).json({
       success: true,
       message: "Events fetched successfully",
-      events,
+      events: enrichedEvents,
       pagination: {
         currentPage: pageNum,
         totalPages,
@@ -248,13 +267,25 @@ export const getEventById = async (req, res) => {
       });
     }
 
-    const event = await Event.findById(id).select('-__v');
+    const event = await Event.findById(id)
+      .populate('requiredMemberships', 'title slug')
+      .select('-__v');
 
     if (!event) {
       return res.status(404).json({
         success: false,
         message: "Event not found"
       });
+    }
+
+    const eventObj = event.toObject();
+    let isLocked = false;
+    if (eventObj.accessType === 'membership' && (eventObj.requiredMemberships || []).length > 0) {
+      const check = await hasAnyRequiredMembership(req.user?._id, eventObj.requiredMemberships);
+      isLocked = !check.hasAccess;
+      if (isLocked) {
+        eventObj.onlineMeetingLink = null;
+      }
     }
 
     // Get current price (considers early bird pricing)
@@ -264,7 +295,7 @@ export const getEventById = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",
-      event,
+      event: { ...eventObj, isLocked },
       meta: {
         currentPrice,
         canRegister,
@@ -364,6 +395,7 @@ export const updateEvent = async (req, res) => {
       'eventDate', 'eventTime', 'startTime', 'endTime', 'timezone',
       'location', 'locationType', 'address', 'onlineMeetingLink', 'coordinates',
       'category', 'tags',
+      'accessType', 'requiredMemberships',
       'isPaid', 'price', 'currency', 'earlyBirdPrice', 'earlyBirdEndDate',
       'maxAttendees', 'registrationRequired', 'registrationDeadline',
       'organizer',
