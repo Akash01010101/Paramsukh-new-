@@ -18,9 +18,9 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  BACKEND_IMAGE_NAME: saas-native-backend
-  ADMIN_IMAGE_NAME: saas-native-admin
-  AI_SERVICE_IMAGE_NAME: saas-native-ai-service
+  BACKEND_IMAGE_NAME: paramsukh-new-backend
+  ADMIN_IMAGE_NAME: paramsukh-new-admin
+  AI_SERVICE_IMAGE_NAME: paramsukh-new-ai-service
 
 jobs:
   build-and-push:
