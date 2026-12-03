@@ -301,4 +301,39 @@ describe('Platform Enhancements Verification Suite', () => {
       expect(res.body.coupons.some((c) => c.code === 'WELCOME20')).toBe(true);
     });
   });
+
+  describe('Public Delete Account Flow (Play Store Web Deletion)', () => {
+    it('sends OTP for existing phone user, rejects missing DELETE confirmation, and permanently deletes on confirm', async () => {
+      const targetUser = await createTestUser({
+        phone: '+919811122233',
+        email: 'deleteweb@example.com',
+      });
+
+      const missingUserRes = await request(app)
+        .post('/api/auth/delete-account/send-otp')
+        .send({ phone: '9899999999' });
+      expect(missingUserRes.status).toBe(404);
+
+      const otpRes = await request(app)
+        .post('/api/auth/delete-account/send-otp')
+        .send({ phone: '9811122233' });
+      expect(otpRes.status).toBe(200);
+      expect(otpRes.body.success).toBe(true);
+
+      const badConfirmRes = await request(app)
+        .post('/api/auth/delete-account/confirm')
+        .send({ phone: '9811122233', otp: '123456', confirmDelete: 'NOPE' });
+      expect(badConfirmRes.status).toBe(400);
+
+      const confirmRes = await request(app)
+        .post('/api/auth/delete-account/confirm')
+        .send({ phone: '9811122233', otp: '123456', confirmDelete: 'DELETE' });
+      expect(confirmRes.status).toBe(200);
+      expect(confirmRes.body.success).toBe(true);
+
+      const { User } = await import('../models/user.models.js');
+      const deleted = await User.findById(targetUser._id);
+      expect(deleted).toBeNull();
+    });
+  });
 });

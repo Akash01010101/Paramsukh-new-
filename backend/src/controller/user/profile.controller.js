@@ -587,16 +587,7 @@ export const deleteAccount = async (req, res) => {
       return res.status(400).json({ success: false, message: verification.message });
     }
 
-    // Import models
-    const { Enrollment } = await import('../../models/enrollment.models.js');
-    const { EventRegistration } = await import('../../models/eventRegistration.models.js');
-
-    // Delete user's data
-    await Promise.all([
-      Enrollment.deleteMany({ userId }),
-      EventRegistration.deleteMany({ userId }),
-      User.findByIdAndDelete(userId)
-    ]);
+    await purgeUserAndAssociatedData(userId);
 
     console.log(`🗑️ Account deleted: ${userId}`);
 
@@ -613,6 +604,151 @@ export const deleteAccount = async (req, res) => {
       success: false,
       message: "Internal server error",
       error: error.message
+    });
+  }
+};
+
+/**
+ * Permanently remove a user and their personal/app records while preserving
+ * statutory financial records cleanly.
+ */
+export const purgeUserAndAssociatedData = async (userId) => {
+  const [
+    { EventRegistration },
+    { default: Notification, DeviceToken },
+    { default: Cart },
+    { default: Wishlist },
+    { default: Address },
+    { DeviceSession },
+  ] = await Promise.all([
+    import('../../models/eventRegistration.models.js'),
+    import('../../models/notification.models.js'),
+    import('../../models/cart.models.js'),
+    import('../../models/wishlist.models.js'),
+    import('../../models/address.models.js'),
+    import('../../models/deviceSession.models.js'),
+  ]);
+
+  await Promise.all([
+    Enrollment.deleteMany({ userId }),
+    EventRegistration.deleteMany({ userId }),
+    UserMembership.deleteMany({ userId }),
+    Assessment.deleteMany({ user: userId }),
+    Notification.deleteMany({ user: userId }),
+    DeviceToken.deleteMany({ user: userId }),
+    Cart.deleteMany({ user: userId }),
+    Wishlist.deleteMany({ user: userId }),
+    Address.deleteMany({ user: userId }),
+    DeviceSession.deleteMany({ user: userId }),
+    User.findByIdAndDelete(userId),
+  ]);
+};
+
+const normalizeDeletePhone = (phone = '') => {
+  const cleanPhone = String(phone).replace(/\s/g, '').replace(/^\+91/, '').replace(/\D/g, '');
+  return {
+    cleanPhone,
+    formattedPhone: `+91${cleanPhone}`,
+    isValid: /^[6-9]\d{9}$/.test(cleanPhone),
+  };
+};
+
+/**
+ * Public (unauthenticated) endpoint for Play Store web account deletion:
+ * Sends a verification OTP to the registered mobile number.
+ * POST /api/auth/delete-account/send-otp
+ */
+export const sendPublicDeleteAccountOtp = async (req, res) => {
+  try {
+    const { cleanPhone, formattedPhone, isValid } = normalizeDeletePhone(req.body?.phone);
+    if (!isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit Indian mobile number.',
+      });
+    }
+
+    const user = await User.findOne({ $or: [{ phone: formattedPhone }, { phone: cleanPhone }] });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'No ParamSukh account was found for this mobile number.',
+      });
+    }
+
+    await sendOTP(cleanPhone);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Verification OTP sent to your registered mobile number.',
+    });
+  } catch (error) {
+    console.error('❌ Error sending public delete-account OTP:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to send verification OTP.',
+    });
+  }
+};
+
+/**
+ * Public (unauthenticated) endpoint for Play Store web account deletion:
+ * Verifies OTP + typed DELETE confirmation, then purges the account.
+ * POST /api/auth/delete-account/confirm
+ */
+export const confirmPublicDeleteAccount = async (req, res) => {
+  try {
+    const { cleanPhone, formattedPhone, isValid } = normalizeDeletePhone(req.body?.phone);
+    const { otp, confirmDelete } = req.body || {};
+
+    if (!isValid) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter a valid 10-digit Indian mobile number.',
+      });
+    }
+    if (confirmDelete !== 'DELETE') {
+      return res.status(400).json({
+        success: false,
+        message: 'Please type DELETE in uppercase to confirm permanent account deletion.',
+      });
+    }
+    if (!otp) {
+      return res.status(400).json({
+        success: false,
+        message: 'Please enter the 6-digit OTP sent to your mobile number.',
+      });
+    }
+
+    const user = await User.findOne({ $or: [{ phone: formattedPhone }, { phone: cleanPhone }] });
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'No ParamSukh account was found for this mobile number.',
+      });
+    }
+
+    const verification = await verifyOTP(cleanPhone, otp);
+    if (!verification.success) {
+      return res.status(400).json({
+        success: false,
+        message: verification.message,
+      });
+    }
+
+    await purgeUserAndAssociatedData(user._id);
+    console.log(`🗑️ Public web account deletion completed for user: ${user._id}`);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Your ParamSukh account and associated personal data have been permanently deleted.',
+    });
+  } catch (error) {
+    console.error('❌ Error confirming public delete account:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+      error: error.message,
     });
   }
 };

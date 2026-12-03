@@ -3,6 +3,7 @@ import { sendOTPController, verifyOTPController } from '../controller/auth/authO
 import { logout, getCurrentUser, refreshToken } from '../controller/auth/authController.js';
 import { clerkSyncController } from '../controller/auth/clerkAuth.controller.js';
 import { clerkWebhookHandler } from '../controller/auth/clerkWebhook.controller.js';
+import { sendPublicDeleteAccountOtp, confirmPublicDeleteAccount } from '../controller/user/profile.controller.js';
 import { protectedRoutes } from '../middleware/protectedRoutes.js';
 import { validateSendOTP, validateVerifyOTP } from '../middleware/validators.js';
 import { otpLimiter } from '../middleware/rateLimiter.js';
@@ -21,6 +22,8 @@ router.get('/certificates/verify/:certificateId', verifyByCertificateId);
 // ========================================
 router.post('/send-otp', otpLimiter, validateSendOTP, sendOTPController);
 router.post('/verify-otp', otpLimiter, validateVerifyOTP, verifyOTPController);
+router.post('/delete-account/send-otp', otpLimiter, validateSendOTP, sendPublicDeleteAccountOtp);
+router.post('/delete-account/confirm', otpLimiter, validateVerifyOTP, confirmPublicDeleteAccount);
 router.post('/clerk-sync', otpLimiter, clerkSyncController);
 router.post('/refresh-token', refreshToken);
 router.post('/logout', protectedRoutes, logout);
