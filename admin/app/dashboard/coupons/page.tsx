@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
 import { Plus, Pencil, Trash2, X, TicketPercent, Search, Users } from 'lucide-react';
+import { useAuthStore } from '@/lib/store/authStore';
 
 interface Coupon {
     _id: string;
@@ -103,6 +104,10 @@ const idOf = (value: any) => String(typeof value === 'object' ? value?._id : val
 const nameOf = (value: any) => String(typeof value === 'object' ? value?.name : value || '');
 
 export default function CouponsPage() {
+    const hasOperation = useAuthStore((s) => s.hasOperation);
+    const canCreate = hasOperation('coupons', 'create');
+    const canEdit = hasOperation('coupons', 'edit');
+    const canDelete = hasOperation('coupons', 'delete');
     const [coupons, setCoupons] = useState<Coupon[]>([]);
     const [categories, setCategories] = useState<Option[]>([]);
     const [products, setProducts] = useState<Option[]>([]);
@@ -359,9 +364,11 @@ export default function CouponsPage() {
                     <h1 className="text-3xl font-bold text-secondary">Coupons</h1>
                     <p className="text-accent mt-1">Create and send personalized coupons to selected users.</p>
                 </div>
-                <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-lg hover:bg-primary/90 transition font-medium">
-                    <Plus className="w-5 h-5" /> Create Coupon
-                </button>
+                {canCreate && (
+                    <button onClick={openCreate} className="flex items-center gap-2 px-4 py-2.5 bg-primary text-white rounded-lg hover:bg-primary/90 transition font-medium">
+                        <Plus className="w-5 h-5" /> Create Coupon
+                    </button>
+                )}
             </div>
 
             {loading ? (
@@ -388,12 +395,16 @@ export default function CouponsPage() {
                                         <p className="text-sm text-accent mt-1">{coupon.description}</p>
                                     </div>
                                     <div className="flex items-center gap-1 shrink-0">
-                                        <button onClick={() => openEdit(coupon)} className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg" title="Edit coupon">
-                                            <Pencil className="w-4 h-4" />
-                                        </button>
-                                        <button onClick={() => deleteCoupon(coupon)} disabled={pendingId === coupon._id} className="p-2 text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-50" title="Delete coupon">
-                                            <Trash2 className="w-4 h-4" />
-                                        </button>
+                                        {canEdit && (
+                                            <button onClick={() => openEdit(coupon)} className="p-2 text-gray-600 hover:bg-gray-100 rounded-lg" title="Edit coupon">
+                                                <Pencil className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                        {canDelete && (
+                                            <button onClick={() => deleteCoupon(coupon)} disabled={pendingId === coupon._id} className="p-2 text-red-600 hover:bg-red-50 rounded-lg disabled:opacity-50" title="Delete coupon">
+                                                <Trash2 className="w-4 h-4" />
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
 

@@ -56,6 +56,8 @@ const isObjectIdLike = (value) => {
 };
 
 const viewerHasCourseEntitlement = async (req, course) => {
+    const isFreeCourse = (!course.includedInPlans || course.includedInPlans.length === 0) && !course.allowIndividualPurchase;
+    if (isFreeCourse) return true;
     if (!req.user?._id) return false;
     const decision = await evaluateCourseEnrollmentAccess({
         userId: req.user._id,
@@ -119,7 +121,7 @@ const syncCoursePlans = async (courseId, newPlanIds) => {
 
 export const createCourse = async (req, res) => {
     try {
-        const { title, description, color, icon, thumbnailUrl, bannerUrl, duration, category, tags, status, includedInPlans, strictVideoOrder } = req.body;
+        const { title, description, shortDescription, color, icon, thumbnailUrl, bannerUrl, introVideoUrl, duration, category, tags, status, includedInPlans, strictVideoOrder, allowIndividualPurchase, price, currencyCode } = req.body;
 
         // validate the request body
         if (!title || !description || !duration || !category) {
@@ -159,16 +161,21 @@ export const createCourse = async (req, res) => {
                 course = await Course.create({
                     title: normalizedTitle,
                     description: normalizeText(description),
+                    shortDescription: shortDescription !== undefined ? normalizeText(shortDescription) : undefined,
                     color: color || '#8B5CF6',
                     icon: normalizeText(icon || 'book'),
                     thumbnailUrl: thumbnailUrl || null,
                     bannerUrl: bannerUrl || null,
+                    introVideoUrl: introVideoUrl ? normalizeText(introVideoUrl) : null,
                     duration: normalizeText(duration),
                     category: normalizedCategory,
                     tags: tags || [],
                     status: status || 'draft',
                     slug,
                     includedInPlans: planSlugs,
+                    allowIndividualPurchase: allowIndividualPurchase === true || allowIndividualPurchase === 'true',
+                    price: Number(price) > 0 ? Number(price) : 0,
+                    currencyCode: currencyCode ? normalizeText(currencyCode).toUpperCase() : 'INR',
                     strictVideoOrder: strictVideoOrder === true || strictVideoOrder === 'true'
                 });
                 break;
@@ -286,7 +293,7 @@ export const updateCourse = async (req, res) => {
                 message: "Course ID is required"
             })
         }
-        const { title, description, color, icon, thumbnailUrl, bannerUrl, duration, category, tags, status, includedInPlans, strictVideoOrder } = req.body;
+        const { title, description, shortDescription, color, icon, thumbnailUrl, bannerUrl, introVideoUrl, duration, category, tags, status, includedInPlans, strictVideoOrder, allowIndividualPurchase, price, currencyCode } = req.body;
 
         const course = await Course.findById(id);
         if (!course) {
@@ -336,10 +343,12 @@ export const updateCourse = async (req, res) => {
         const updatePayload = {
             title: normalizedTitle,
             description: description !== undefined ? normalizeText(description) : course.description,
+            shortDescription: shortDescription !== undefined ? normalizeText(shortDescription) : course.shortDescription,
             color: color !== undefined ? color : course.color,
             icon: icon !== undefined ? normalizeText(icon) : course.icon,
             thumbnailUrl: thumbnailUrl !== undefined ? thumbnailUrl : course.thumbnailUrl,
             bannerUrl: bannerUrl !== undefined ? bannerUrl : course.bannerUrl,
+            introVideoUrl: introVideoUrl !== undefined ? (introVideoUrl ? normalizeText(introVideoUrl) : null) : course.introVideoUrl,
             duration: duration !== undefined ? normalizeText(duration) : course.duration,
             category: normalizedCategory,
             tags: tags !== undefined ? tags : course.tags,
@@ -347,6 +356,9 @@ export const updateCourse = async (req, res) => {
             status: status !== undefined ? status : course.status,
             ...(status === 'published' && course.status !== 'published' ? { publishedAt: new Date() } : {}),
             strictVideoOrder: strictVideoOrder !== undefined ? (strictVideoOrder === true || strictVideoOrder === 'true') : course.strictVideoOrder,
+            allowIndividualPurchase: allowIndividualPurchase !== undefined ? (allowIndividualPurchase === true || allowIndividualPurchase === 'true') : course.allowIndividualPurchase,
+            price: price !== undefined ? (Number(price) > 0 ? Number(price) : 0) : course.price,
+            currencyCode: currencyCode !== undefined ? normalizeText(currencyCode).toUpperCase() : course.currencyCode,
             ...(planSlugs !== null ? { includedInPlans: planSlugs } : {})
         };
 
@@ -416,7 +428,7 @@ export const getAllCourses = async (req, res) => {
 
         const [courses, total] = await Promise.all([
             Course.find(query)
-                .select('title description thumbnailUrl bannerUrl color icon duration category tags status totalVideos totalPdfs enrollmentCount completionCount averageRating reviewCount includedInPlans createdAt')
+                .select('title description shortDescription thumbnailUrl bannerUrl introVideoUrl color icon duration category tags status totalVideos totalPdfs enrollmentCount completionCount averageRating reviewCount includedInPlans allowIndividualPurchase price currencyCode createdAt')
                 .sort(sort)
                 .skip((page - 1) * limit)
                 .limit(limit)

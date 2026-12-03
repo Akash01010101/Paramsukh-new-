@@ -34,6 +34,11 @@ export const buildCourseViewerPayload = async (course, { entitled = false } = {}
 
   const now = Date.now();
 
+  plain.hasAccess = Boolean(entitled);
+  if (plain.introVideoUrl) {
+    plain.introVideoUrl = await getSignedMediaUrl(plain.introVideoUrl);
+  }
+
   plain.assignments = (plain.assignments || []).map(sanitizeAssignmentForUser);
 
   plain.videos = await Promise.all((plain.videos || []).map(async (video) => {

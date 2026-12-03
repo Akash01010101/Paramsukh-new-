@@ -718,7 +718,11 @@ export default function EventDetailScreen() {
         <View>
           <Text style={{ fontSize: 14, color: colors.textSecondary, fontWeight: '600' }}>PRICING</Text>
           <Text style={{ fontSize: 24, fontWeight: '800', color: colors.text }}>
-            {event.isPaid ? `${currencySymbol(event.currency)}${priceValue}` : 'Free'}
+            {event.accessType === 'membership'
+              ? 'Members Only'
+              : event.isPaid
+              ? `${currencySymbol(event.currency)}${priceValue}`
+              : 'Free'}
           </Text>
         </View>
 
@@ -726,6 +730,25 @@ export default function EventDetailScreen() {
           <View style={{ width: 160, height: 56, borderRadius: 16, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}>
             <ActivityIndicator size="small" color={eventColor} />
           </View>
+        ) : event.isLocked ? (
+          <TouchableOpacity
+            style={{
+              backgroundColor: '#F59E0B',
+              paddingHorizontal: 24,
+              height: 56,
+              borderRadius: 16,
+              alignItems: 'center',
+              justifyContent: 'center',
+              flexDirection: 'row',
+              gap: 8,
+            }}
+            onPress={() => router.push('/(home)/my-membership')}
+          >
+            <Ionicons name="lock-closed" size={18} color={colors.surface} />
+            <Text style={{ color: colors.surface, fontSize: 15, fontWeight: '700' }}>
+              Upgrade Membership
+            </Text>
+          </TouchableOpacity>
         ) : event.hasAttended ? (
           <View style={{ 
             backgroundColor: colors.primary, 

@@ -22,8 +22,7 @@ import {
     confirmPodcastPayment,
     handlePodcastPaymentWebhook,
 } from '../../controller/podcast/podcastPayment.controller.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
-import { requirePermission } from '../../middleware/requirePermission.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
 
 const router = express.Router();
@@ -58,10 +57,10 @@ router.post('/:id/favorite', protectedRoutes, toggleFavorite);
 router.get('/:id/favorite-status', protectedRoutes, checkFavoriteStatus);
 
 // Admin routes
-router.get('/admin/all', adminAuth, requirePermission('manage_content'), getAdminAllPodcasts);
-router.get('/admin/purchases', adminAuth, requirePermission('manage_content'), getAdminPodcastPurchases);
-router.post('/admin/create', adminAuth, requirePermission('manage_content'), createPodcast);
-router.put('/admin/:id', adminAuth, requirePermission('manage_content'), updatePodcast);
-router.delete('/admin/:id', adminAuth, requirePermission('manage_content'), deletePodcast);
+router.get('/admin/all', adminAuth, requireAdminOperation('podcasts', 'view'), getAdminAllPodcasts);
+router.get('/admin/purchases', adminAuth, requireAdminOperation('podcasts', 'view'), getAdminPodcastPurchases);
+router.post('/admin/create', adminAuth, requireAdminOperation('podcasts', 'create'), createPodcast);
+router.put('/admin/:id', adminAuth, requireAdminOperation('podcasts', 'edit'), updatePodcast);
+router.delete('/admin/:id', adminAuth, requireAdminOperation('podcasts', 'delete'), deletePodcast);
 
 export default router;

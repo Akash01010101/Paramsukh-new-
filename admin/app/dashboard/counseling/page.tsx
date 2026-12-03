@@ -31,14 +31,17 @@ export default function CounselingPage() {
     const [selectedService, setSelectedService] = useState<CounselingService | null>(null);
     const router = useRouter();
     const user = useAuthStore((state) => state.user);
-    const hasPermission = useAuthStore((state) => state.hasPermission);
+    const hasOperation = useAuthStore((state) => state.hasOperation);
+    const canCreate = hasOperation('counseling', 'create');
+    const canEdit = hasOperation('counseling', 'edit');
+    const canDelete = hasOperation('counseling', 'delete');
 
     useEffect(() => {
-        if (user && !hasPermission('manage_content')) {
+        if (user && !hasOperation('counseling', 'view')) {
             toast.error('You do not have permission to manage counseling');
             router.replace('/dashboard');
         }
-    }, [user, hasPermission, router]);
+    }, [user, hasOperation, router]);
 
     const fetchServices = async () => {
         try {
@@ -109,16 +112,18 @@ export default function CounselingPage() {
                     <h1 className="text-2xl font-bold text-gray-900">Counseling Services</h1>
                     <p className="text-gray-500 mt-1">Manage counseling types and offerings</p>
                 </div>
-                <button
-                    onClick={() => {
-                        setSelectedService(null);
-                        setIsModalOpen(true);
-                    }}
-                    className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
-                >
-                    <Plus className="w-5 h-5" />
-                    <span>Add Service</span>
-                </button>
+                {canCreate && (
+                    <button
+                        onClick={() => {
+                            setSelectedService(null);
+                            setIsModalOpen(true);
+                        }}
+                        className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                    >
+                        <Plus className="w-5 h-5" />
+                        <span>Add Service</span>
+                    </button>
+                )}
             </div>
 
             {/* Filters */}
@@ -163,22 +168,26 @@ export default function CounselingPage() {
                                         {/* If icon is Ionicons name, we can't easily render it here without a library mappings, but we can just show text or map common ones. For now, assuming simple text or maybe just render name if can't render icon. Actually, let's just show a generic icon if it's a string name */}
                                     </div>
                                     <div className="flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                        <button
-                                            onClick={() => {
-                                                setSelectedService(service);
-                                                setIsModalOpen(true);
-                                            }}
-                                            className="p-2 hover:bg-gray-100 rounded-lg text-gray-600"
-                                        >
-                                            <Edit className="w-4 h-4" />
-                                        </button>
-                                        <button
-                                            onClick={() => handleDelete(service._id)}
-                                            disabled={deletingId === service._id}
-                                            className="p-2 hover:bg-red-50 rounded-lg text-red-600"
-                                        >
-                                            <Trash2 className="w-4 h-4" />
-                                        </button>
+                                        {canEdit && (
+                                            <button
+                                                onClick={() => {
+                                                    setSelectedService(service);
+                                                    setIsModalOpen(true);
+                                                }}
+                                                className="p-2 hover:bg-gray-100 rounded-lg text-gray-600"
+                                            >
+                                                <Edit className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                        {canDelete && (
+                                            <button
+                                                onClick={() => handleDelete(service._id)}
+                                                disabled={deletingId === service._id}
+                                                className="p-2 hover:bg-red-50 rounded-lg text-red-600"
+                                            >
+                                                <Trash2 className="w-4 h-4" />
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
 

@@ -594,11 +594,15 @@ export default function EventsScreen() {
               )}
             </View>
 
-            {event.isPaid && (!isRegistered || isPending) && (
+            {event.isLocked && !isRegistered ? (
+              <View style={[styles.priceTag, { backgroundColor: '#FEF3C7' }]}>
+                <Text style={[styles.priceText, { color: '#B45309' }]}>🔒 Members Only</Text>
+              </View>
+            ) : event.isPaid && (!isRegistered || isPending) ? (
               <View style={styles.priceTag}>
                 <Text style={styles.priceText}>{currencySymbol(event.currency)}{effectivePrice}</Text>
               </View>
-            )}
+            ) : null}
           </View>
 
           {/* Content Section */}

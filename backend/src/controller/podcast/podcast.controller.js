@@ -3,7 +3,7 @@ import Podcast from '../../models/podcast.model.js';
 import PodcastPurchase from '../../models/podcastPurchase.model.js';
 import PodcastFavorite from '../../models/podcastFavorite.model.js';
 import { MembershipPlan } from '../../models/membershipPlan.models.js';
-import { getUserEntitlementContext } from '../../services/entitlement.service.js';
+import { getUserEntitlementContext, hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 import { notifyNewPodcast } from '../../services/notificationAutomation.service.js';
 
 const stripMediaUrls = (podcastDoc) => {
@@ -46,18 +46,8 @@ export const canUserAccessPodcast = async (userId, podcastId) => {
 
         // Check membership access, including inherited plans and multiple memberships.
         if (podcast.accessType === 'membership') {
-            const { entitlement, planIds } = await getEntitledPlanIdSet(userId);
-
-            if (!entitlement?.isPaid || planIds.size === 0) {
-                return { canAccess: false, reason: 'No active membership' };
-            }
-
-            const requiredPlanIds = (podcast.requiredMemberships || [])
-                .map((id) => String(id?._id || id || ''))
-                .filter(Boolean);
-            const hasPlan = requiredPlanIds.some((id) => planIds.has(id));
-
-            if (!hasPlan) {
+            const check = await hasAnyRequiredMembership(userId, podcast.requiredMemberships);
+            if (!check.hasAccess) {
                 return { canAccess: false, reason: 'Membership plan does not include access' };
             }
 
@@ -90,7 +80,9 @@ export const createPodcast = async (req, res) => {
     try {
         const { title, description, host, videoUrl, thumbnailUrl, duration, category, source, youtubeUrl, accessType, requiredMemberships, price, currencyCode } = req.body;
         const resolvedSource = source || 'local';
-        const normalizedAccessType = resolvedSource === 'youtube' ? 'free' : (accessType || 'free');
+        const normalizedAccessType = resolvedSource === 'youtube'
+            ? (accessType === 'membership' ? 'membership' : 'free')
+            : (accessType || 'free');
 
         // Validation
         if (resolvedSource === 'youtube' && !youtubeUrl) {
@@ -136,7 +128,9 @@ export const createPodcast = async (req, res) => {
         if (resolvedSource === 'youtube') {
             podcastData.youtubeUrl = youtubeUrl;
             podcastData.price = 0;
-            podcastData.requiredMemberships = [];
+            if (normalizedAccessType !== 'membership') {
+                podcastData.requiredMemberships = [];
+            }
         } else {
             podcastData.videoUrl = videoUrl;
         }
@@ -230,7 +224,7 @@ export const getUserAccessiblePodcasts = async (req, res) => {
             .populate('requiredMemberships', 'title slug')
             .sort({ createdAt: -1 });
 
-        const catalog = podcasts.map((podcastDoc) => {
+        const catalog = await Promise.all(podcasts.map(async (podcastDoc) => {
             const podcast = podcastDoc.toObject();
 
             let canAccess = false;
@@ -240,12 +234,9 @@ export const getUserAccessiblePodcasts = async (req, res) => {
                 canAccess = true;
                 accessReason = 'Free podcast';
             } else if (podcast.accessType === 'membership') {
-                const requiredPlanIds = (podcast.requiredMemberships || [])
-                    .map((id) => String(id?._id || id || ''))
-                    .filter(Boolean);
-                const hasMembershipAccess = requiredPlanIds.some((id) => planIds.has(id));
-                canAccess = hasMembershipAccess;
-                accessReason = hasMembershipAccess
+                const check = await hasAnyRequiredMembership(userId, podcast.requiredMemberships);
+                canAccess = check.hasAccess;
+                accessReason = check.hasAccess
                     ? 'Membership access'
                     : 'Membership plan does not include access';
             } else if (podcast.accessType === 'paid') {
@@ -264,7 +255,7 @@ export const getUserAccessiblePodcasts = async (req, res) => {
                 canAccess,
                 accessReason,
             };
-        });
+        }));
 
         res.status(200).json({
             success: true,
@@ -367,7 +358,9 @@ export const updatePodcast = async (req, res) => {
 
         const { source, youtubeUrl, videoUrl, accessType, requiredMemberships, price } = req.body;
         const resolvedSource = source || podcast.source || 'local';
-        const normalizedAccessType = resolvedSource === 'youtube' ? 'free' : (accessType || podcast.accessType || 'free');
+        const normalizedAccessType = resolvedSource === 'youtube'
+            ? (accessType === 'membership' ? 'membership' : 'free')
+            : (accessType || podcast.accessType || 'free');
         const updatePayload = { ...req.body, source: resolvedSource, accessType: normalizedAccessType };
 
         // Validation — only require URL if source is being explicitly set (not from existing)
@@ -401,9 +394,11 @@ export const updatePodcast = async (req, res) => {
         }
 
         if (resolvedSource === 'youtube') {
-            updatePayload.accessType = 'free';
+            updatePayload.accessType = normalizedAccessType;
             updatePayload.price = 0;
-            updatePayload.requiredMemberships = [];
+            if (normalizedAccessType !== 'membership') {
+                updatePayload.requiredMemberships = [];
+            }
             updatePayload.videoUrl = '';
         } else {
             updatePayload.youtubeUrl = '';

@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from 'react';
 import { X, Loader2, Check } from 'lucide-react';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
+import MembershipAccessSelector from '@/components/MembershipAccessSelector';
 
 interface BusinessHour {
     start: string;
@@ -37,6 +38,8 @@ interface CounselingService {
     intervalMinutes?: number;
     businessHours?: BusinessHours;
     timezone?: string;
+    accessType?: 'free' | 'membership' | 'paid';
+    requiredMemberships?: string[];
 }
 
 interface CounselingServiceForm {
@@ -46,6 +49,8 @@ interface CounselingServiceForm {
     duration: string;
     price: number;
     isFree: boolean;
+    accessType: 'free' | 'membership' | 'paid';
+    requiredMemberships: string[];
     color: string;
     bgColor: string;
     icon: string;
@@ -98,6 +103,8 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
         duration: '60 mins',
         price: 999,
         isFree: false,
+        accessType: 'paid',
+        requiredMemberships: [],
         color: '#3B82F6',
         bgColor: '#EFF6FF',
         icon: 'help-buoy',
@@ -109,8 +116,14 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
 
     useEffect(() => {
         if (service) {
+            const derivedAccessType: 'free' | 'membership' | 'paid' =
+                service.accessType || (service.isFree ? 'free' : 'paid');
             setFormData({
                 ...service,
+                accessType: derivedAccessType,
+                requiredMemberships: Array.isArray(service.requiredMemberships)
+                    ? service.requiredMemberships.map((m: any) => (typeof m === 'string' ? m : m?._id)).filter(Boolean)
+                    : [],
                 intervalMinutes: service.intervalMinutes ?? 60,
                 businessHours: service.businessHours ?? INITIAL_BUSINESS_HOURS,
                 timezone: service.timezone || 'Asia/Kolkata'
@@ -125,6 +138,8 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                 duration: '60 mins',
                 price: 999,
                 isFree: false,
+                accessType: 'paid',
+                requiredMemberships: [],
                 color: '#3B82F6',
                 bgColor: '#EFF6FF',
                 icon: 'help-buoy',
@@ -208,8 +223,10 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                 title: formData.title.trim(),
                 description: formData.description,
                 duration: formData.duration,
-                price: formData.isFree ? 0 : Number(formData.price) || 0,
-                isFree: formData.isFree,
+                price: formData.accessType === 'paid' ? Number(formData.price) || 0 : 0,
+                isFree: formData.accessType === 'free',
+                accessType: formData.accessType,
+                requiredMemberships: formData.accessType === 'membership' ? formData.requiredMemberships : [],
                 color: formData.color,
                 bgColor: formData.bgColor,
                 icon: formData.icon,
@@ -298,14 +315,14 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                             />
                         </div>
 
-                        {/* Price & Free Toggle */}
+                        {/* Price (only when Paid) */}
                         <div>
                             <label className="block text-sm font-medium text-gray-700 mb-2">Price (₹)</label>
                             <div className="relative">
                                 <input
                                     type="number"
                                     min="0"
-                                    disabled={formData.isFree}
+                                    disabled={formData.accessType !== 'paid'}
                                     value={formData.price}
                                     onChange={(e) => setFormData({ ...formData, price: Number(e.target.value) })}
                                     className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900 placeholder:text-gray-500 disabled:bg-gray-100 disabled:text-gray-500"
@@ -343,27 +360,28 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                             </select>
                         </div>
 
-                        <div className="flex items-center pt-8">
-                            <input
-                                type="checkbox"
-                                id="isFree"
-                                checked={formData.isFree}
-                                onChange={(e) => {
-                                    const checked = e.target.checked;
-                                    if (checked) {
-                                        lastPaidPrice.current = formData.price > 0 ? formData.price : lastPaidPrice.current;
+                        <div className="col-span-2">
+                            <MembershipAccessSelector
+                                accessType={formData.accessType}
+                                requiredMemberships={formData.requiredMemberships}
+                                allowPaid={true}
+                                paidLabel="Paid Booking (Per Session)"
+                                onAccessTypeChange={(val) => {
+                                    if (val !== 'paid' && formData.price > 0) {
+                                        lastPaidPrice.current = formData.price;
                                     }
                                     setFormData({
                                         ...formData,
-                                        isFree: checked,
-                                        price: checked ? 0 : (lastPaidPrice.current || 999)
+                                        accessType: val,
+                                        isFree: val === 'free',
+                                        price: val === 'paid' ? (lastPaidPrice.current || 999) : 0,
+                                        requiredMemberships: val === 'membership' ? formData.requiredMemberships : []
                                     });
                                 }}
-                                className="w-4 h-4 text-blue-600 border-gray-300 rounded focus:ring-blue-500"
+                                onMembershipsChange={(ids) =>
+                                    setFormData({ ...formData, requiredMemberships: ids })
+                                }
                             />
-                            <label htmlFor="isFree" className="ml-2 block text-sm text-gray-900 font-medium">
-                                Mark as Free Service
-                            </label>
                         </div>
 
                         {/* Business Hours */}

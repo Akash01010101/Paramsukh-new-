@@ -102,7 +102,16 @@ const eventSchema = new mongoose.Schema({
     trim: true
   }],
   
-  // Pricing
+  // Pricing & Access
+  accessType: {
+    type: String,
+    enum: ['free', 'membership', 'paid'],
+    default: 'free'
+  },
+  requiredMemberships: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'MembershipPlan'
+  }],
   isPaid: {
     type: Boolean,
     default: false,

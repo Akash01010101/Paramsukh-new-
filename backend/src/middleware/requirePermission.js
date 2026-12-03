@@ -9,6 +9,19 @@ import { getAdminFromRequest, isValidAdminApiKey } from './adminAuth.js';
  *
  * Can run after adminAuth (reusing req.admin / req.isAdminApiKey) or standalone.
  */
+const LEGACY_PERMISSION_TO_MODULES = {
+  manage_users: ['users', 'memberships', 'plans'],
+  manage_courses: ['courses', 'live_sessions'],
+  manage_events: ['events'],
+  manage_community: ['community'],
+  manage_mentor_groups: ['mentor_groups'],
+  manage_shop: ['products', 'coupons', 'offers'],
+  manage_orders: ['orders'],
+  manage_content: ['podcasts', 'blogs', 'bookings', 'counseling', 'support', 'notifications', 'certificates'],
+  manage_admins: ['settings'],
+  view_analytics: ['analytics', 'revenue'],
+};
+
 export const requirePermission = (...permissions) => {
   return async (req, res, next) => {
     try {
@@ -37,7 +50,18 @@ export const requirePermission = (...permissions) => {
       }
 
       const adminPermissions = req.admin.permissions || [];
-      const allowed = permissions.some((permission) => adminPermissions.includes(permission));
+      let allowed = permissions.some((permission) => adminPermissions.includes(permission));
+
+      if (!allowed && typeof req.admin.hasOperationPermission === 'function') {
+        const opPerms = req.admin.operationPermissions || {};
+        allowed = permissions.some((permission) => {
+          const mods = LEGACY_PERMISSION_TO_MODULES[permission] || [];
+          return mods.some((mod) => {
+            const cfg = opPerms[mod];
+            return cfg && typeof cfg === 'object' && Object.values(cfg).some((v) => v === true);
+          });
+        });
+      }
 
       if (!allowed) {
         return res.status(403).json({

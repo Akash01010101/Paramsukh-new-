@@ -14,6 +14,8 @@ export interface UIMembershipPlan {
   color: string;
   gradient: string[];
   tagline: string;
+  displayOrder?: number;
+  inheritedPlanIds?: string[];
   features: { text: string; included: boolean }[];
   courseSelection?: {
     enabled: boolean;
@@ -100,6 +102,10 @@ const mapParentPlan = (plan: any): UIMembershipPlan => {
     color,
     gradient: defaultVisual.gradient,
     tagline: plan?.description || plan?.shortDescription || (plan?.isLifetime ? 'Lifetime access' : `${Number(plan?.validityDays || 365)} days validity`),
+    displayOrder: typeof plan?.displayOrder === 'number' ? plan.displayOrder : undefined,
+    inheritedPlanIds: Array.isArray(plan?.inheritedPlanIds)
+      ? plan.inheritedPlanIds.map((id: any) => String(typeof id === 'object' ? id?._id || id : id)).filter(Boolean)
+      : [],
     features: buildPlanFeatures(plan),
     courseSelection: plan?.access?.courseSelection?.enabled
       ? {
@@ -189,3 +195,39 @@ const mapCoursePreview = (course: any): EligibleCoursePreview => ({
   category: course.category,
   totalVideos: course.totalVideos,
 });
+
+/**
+ * When a user has an active membership plan (e.g. Silver / Grand Silver),
+ * hide lower-tier plans so only the active plan and higher upgrade tiers appear.
+ */
+export const filterPlansForViewer = (
+  plans: UIMembershipPlan[],
+  activePlanIdentifier?: string | null,
+  isActive = false
+): UIMembershipPlan[] => {
+  if (!isActive || !activePlanIdentifier) return plans;
+  const activeKey = activePlanIdentifier.toLowerCase().trim();
+  const activeObj = plans.find(
+    (p) =>
+      p.id.toLowerCase() === activeKey ||
+      p.slug.toLowerCase() === activeKey ||
+      p.parentSlug.toLowerCase() === activeKey ||
+      (p.rawId && p.rawId.toLowerCase() === activeKey)
+  );
+  if (!activeObj) return plans;
+
+  const inheritedSet = new Set((activeObj.inheritedPlanIds || []).map((id) => id.toLowerCase()));
+
+  return plans.filter((plan) => {
+    if (plan.id === activeObj.id) return true;
+    if (plan.rawId && inheritedSet.has(plan.rawId.toLowerCase())) return false;
+    if (
+      typeof activeObj.displayOrder === 'number' &&
+      typeof plan.displayOrder === 'number' &&
+      activeObj.displayOrder !== plan.displayOrder
+    ) {
+      return plan.displayOrder > activeObj.displayOrder;
+    }
+    return plan.price >= activeObj.price;
+  });
+};

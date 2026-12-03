@@ -16,6 +16,9 @@ export interface Blog {
     category?: string;
     tags?: string[];
     readTime?: number;
+    accessType?: 'free' | 'membership';
+    requiredMemberships?: string[];
+    isLocked?: boolean;
     createdAt: string;
     updatedAt: string;
 }

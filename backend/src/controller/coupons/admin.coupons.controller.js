@@ -298,3 +298,56 @@ export const deleteCoupon = async (req, res) => {
     });
   }
 };
+
+/**
+ * Get active/valid coupons available for the authenticated user
+ * GET /api/coupons/available
+ */
+export const getAvailableCoupons = async (req, res) => {
+  try {
+    const userId = req.user?._id;
+    const now = new Date();
+
+    const coupons = await Coupon.find({
+      isActive: true,
+      startDate: { $lte: now },
+      endDate: { $gte: now },
+      $or: [
+        { maxUsageCount: null },
+        { maxUsageCount: { $exists: false } },
+        { $expr: { $lt: ['$currentUsageCount', '$maxUsageCount'] } },
+      ],
+    })
+      .select('code description discountType discountValue maxDiscount minOrderValue applicableOn purchaseTypes startDate endDate maxUsagePerUser userRestriction applicableUsers')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const CouponUsage = (await import('../../models/couponUsage.models.js')).default;
+    const eligible = [];
+
+    for (const c of coupons) {
+      if (c.userRestriction === 'specific' && userId) {
+        const allowed = (c.applicableUsers || []).some((u) => String(u) === String(userId));
+        if (!allowed) continue;
+      }
+      if (userId && c.maxUsagePerUser > 0) {
+        const used = await CouponUsage.countDocuments({ coupon: c._id, user: userId });
+        if (used >= c.maxUsagePerUser) continue;
+      }
+      const { applicableUsers, ...publicCoupon } = c;
+      eligible.push(publicCoupon);
+    }
+
+    return res.status(200).json({
+      success: true,
+      coupons: eligible,
+    });
+  } catch (error) {
+    console.error('Get Available Coupons Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to load available coupons',
+      error: error.message,
+    });
+  }
+};

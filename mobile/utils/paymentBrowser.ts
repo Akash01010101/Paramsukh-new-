@@ -4,8 +4,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 export const PENDING_PAYMENT_LINK_KEY = 'pending_payment_link';
 
 export interface PendingPaymentLink {
-  type: 'order' | 'event' | 'counseling' | 'membership' | 'podcast' | 'donation';
-  id?: string; // orderId / eventId / bookingId / plan slug
+  type: 'order' | 'event' | 'counseling' | 'membership' | 'podcast' | 'donation' | 'course';
+  id?: string; // orderId / eventId / bookingId / plan slug / courseId
   paymentLinkId?: string;
   url?: string;
   expiresAt?: string; // ISO date

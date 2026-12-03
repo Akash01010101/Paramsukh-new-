@@ -41,37 +41,38 @@ interface MenuItem {
     href: string;
     /** Only super_admin sees this item */
     superAdminOnly?: boolean;
-    /** For role 'admin': need this permission to see the item (ignored for super_admin) */
+    /** For role 'admin': need this permission or moduleKey view access to see the item (ignored for super_admin) */
     permission?: string;
+    moduleKey?: string;
 }
 
 const menuItems: MenuItem[] = [
     { icon: Home, label: 'Dashboard', href: '/dashboard' },
-    { icon: BarChart3, label: 'Analytics', href: '/dashboard/analytics', superAdminOnly: true },
-    { icon: DollarSign, label: 'Revenue', href: '/dashboard/revenue', superAdminOnly: true },
-    { icon: Users, label: 'Users', href: '/dashboard/users', permission: 'manage_users' },
-    { icon: Crown, label: 'Referrals', href: '/dashboard/referrals', superAdminOnly: true },
-    { icon: Crown, label: 'Memberships', href: '/dashboard/memberships', permission: 'manage_users' },
-    { icon: Crown, label: 'Plans', href: '/dashboard/plans', permission: 'manage_users' },
-    { icon: BookOpen, label: 'Courses', href: '/dashboard/courses', permission: 'manage_courses' },
-    { icon: BadgeCheck, label: 'Viva Applications', href: '/dashboard/viva', permission: 'manage_courses' },
-    { icon: Award, label: 'Certificates', href: '/dashboard/certificates', permission: 'manage_users' },
-    { icon: Video, label: 'Live Sessions', href: '/dashboard/live-sessions', permission: 'manage_courses' },
-    { icon: Mic, label: 'Podcasts', href: '/dashboard/podcasts', permission: 'manage_content' },
-    { icon: FileText, label: 'Blogs', href: '/dashboard/blogs', permission: 'manage_content' },
-    { icon: Calendar, label: 'Events', href: '/dashboard/events', permission: 'manage_events' },
-    { icon: ShoppingCart, label: 'Products', href: '/dashboard/products', permission: 'manage_shop' },
-    { icon: Package, label: 'Orders', href: '/dashboard/orders', permission: 'manage_orders' },
-    { icon: TicketPercent, label: 'Coupons', href: '/dashboard/coupons', permission: 'manage_shop' },
-    { icon: Sparkles, label: 'Offers', href: '/dashboard/offers', permission: 'manage_shop' },
-    { icon: ClipboardList, label: 'Bookings', href: '/dashboard/bookings', permission: 'manage_content' },
-    { icon: MessageSquare, label: 'Community', href: '/dashboard/community', permission: 'manage_community' },
+    { icon: BarChart3, label: 'Analytics', href: '/dashboard/analytics', moduleKey: 'analytics' },
+    { icon: DollarSign, label: 'Revenue', href: '/dashboard/revenue', moduleKey: 'revenue' },
+    { icon: Users, label: 'Users', href: '/dashboard/users', permission: 'manage_users', moduleKey: 'users' },
+    { icon: Crown, label: 'Referrals', href: '/dashboard/referrals', moduleKey: 'referrals', superAdminOnly: true },
+    { icon: Crown, label: 'Memberships', href: '/dashboard/memberships', permission: 'manage_users', moduleKey: 'memberships' },
+    { icon: Crown, label: 'Plans', href: '/dashboard/plans', permission: 'manage_users', moduleKey: 'plans' },
+    { icon: BookOpen, label: 'Courses', href: '/dashboard/courses', permission: 'manage_courses', moduleKey: 'courses' },
+    { icon: BadgeCheck, label: 'Viva Applications', href: '/dashboard/viva', permission: 'manage_courses', moduleKey: 'courses' },
+    { icon: Award, label: 'Certificates', href: '/dashboard/certificates', permission: 'manage_users', moduleKey: 'users' },
+    { icon: Video, label: 'Live Sessions', href: '/dashboard/live-sessions', permission: 'manage_courses', moduleKey: 'courses' },
+    { icon: Mic, label: 'Podcasts', href: '/dashboard/podcasts', permission: 'manage_content', moduleKey: 'podcasts' },
+    { icon: FileText, label: 'Blogs', href: '/dashboard/blogs', permission: 'manage_content', moduleKey: 'blogs' },
+    { icon: Calendar, label: 'Events', href: '/dashboard/events', permission: 'manage_events', moduleKey: 'events' },
+    { icon: ShoppingCart, label: 'Products', href: '/dashboard/products', permission: 'manage_shop', moduleKey: 'products' },
+    { icon: Package, label: 'Orders', href: '/dashboard/orders', permission: 'manage_orders', moduleKey: 'orders' },
+    { icon: TicketPercent, label: 'Coupons', href: '/dashboard/coupons', permission: 'manage_shop', moduleKey: 'coupons' },
+    { icon: Sparkles, label: 'Offers', href: '/dashboard/offers', permission: 'manage_shop', moduleKey: 'coupons' },
+    { icon: ClipboardList, label: 'Bookings', href: '/dashboard/bookings', permission: 'manage_content', moduleKey: 'bookings' },
+    { icon: MessageSquare, label: 'Community', href: '/dashboard/community', permission: 'manage_community', moduleKey: 'community' },
     { icon: Users, label: 'Mentor Groups', href: '/dashboard/mentor-groups', permission: 'manage_mentor_groups' },
-    { icon: MessageSquare, label: 'Counseling', href: '/dashboard/counseling', permission: 'manage_content' },
-    { icon: Calendar, label: 'Counseling Ops', href: '/dashboard/counseling-management', permission: 'manage_content' },
-    { icon: Headphones, label: 'Support', href: '/dashboard/support', permission: 'manage_content' },
-    { icon: Bell, label: 'Notifications', href: '/dashboard/notifications', permission: 'manage_content' },
-    { icon: Brain, label: 'AI Recommendations', href: '/dashboard/ai-recommendations', superAdminOnly: true },
+    { icon: MessageSquare, label: 'Counseling', href: '/dashboard/counseling', permission: 'manage_content', moduleKey: 'counseling' },
+    { icon: Calendar, label: 'Counseling Ops', href: '/dashboard/counseling-management', permission: 'manage_content', moduleKey: 'counseling' },
+    { icon: Headphones, label: 'Support', href: '/dashboard/support', permission: 'manage_content', moduleKey: 'support' },
+    { icon: Bell, label: 'Notifications', href: '/dashboard/notifications', permission: 'manage_content', moduleKey: 'notifications' },
+    { icon: Brain, label: 'AI Recommendations', href: '/dashboard/ai-recommendations', moduleKey: 'ai_recommendations' },
     { icon: Settings, label: 'Settings', href: '/dashboard/settings', superAdminOnly: true },
 ];
 
@@ -79,6 +80,7 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
     const pathname = usePathname();
     const user = useAuthStore((s) => s.user);
     const hasPermission = useAuthStore((s) => s.hasPermission);
+    const hasOperation = useAuthStore((s) => s.hasOperation);
     const isSuperAdmin = user?.role === 'super_admin';
 
     return (
@@ -124,7 +126,13 @@ export default function Sidebar({ isOpen, onClose }: SidebarProps) {
                     <ul className="space-y-1 px-3">
                         {menuItems.map((item) => {
                             if (item.superAdminOnly && !isSuperAdmin) return null;
-                            if (item.permission && !isSuperAdmin && !hasPermission(item.permission)) return null;
+                            if (!isSuperAdmin) {
+                                if (item.moduleKey) {
+                                    if (!hasOperation(item.moduleKey, 'view')) return null;
+                                } else if (item.permission && !hasPermission(item.permission)) {
+                                    return null;
+                                }
+                            }
                             const Icon = item.icon;
                             const isActive = pathname === item.href || pathname.startsWith(`${item.href}/`);
 

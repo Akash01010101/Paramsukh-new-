@@ -7,6 +7,8 @@ import { validateCreateOrder, validateVerifyPayment } from '../../middleware/val
 import {
   createMembershipOrder,
   createMembershipPaymentLink,
+  createCoursePaymentLink,
+  confirmCoursePaymentLink,
   createAdminMembershipPaymentLink,
   getAdminMembershipPaymentLinks,
   confirmMembershipPaymentLink,
@@ -44,6 +46,10 @@ router.get('/admin/membership-links', adminAuth, requirePermission('manage_users
 // Confirm payment link status and activate (fallback for local dev when webhook can't reach)
 // POST /api/payments/membership-link/confirm
 router.post('/membership-link/confirm', protectedRoutes, paymentLimiter, confirmMembershipPaymentLink);
+
+// Standalone course purchase payment link & confirmation
+router.post('/course-link', protectedRoutes, paymentLimiter, createCoursePaymentLink);
+router.post('/course-link/confirm', protectedRoutes, paymentLimiter, confirmCoursePaymentLink);
 
 // Sync membership from Razorpay (find paid link for this user and activate – e.g. "I already paid")
 // POST /api/payments/sync-membership

@@ -46,8 +46,7 @@ import {
   getUserImportTemplate,
 } from '../../controller/user/import.controller.js';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
-import { requirePermission } from '../../middleware/requirePermission.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { uploadLimiter, generalLimiter } from '../../middleware/rateLimiter.js';
 import { uploadSingleSpreadsheet, handleMulterError } from '../../middleware/uploadMiddleware.js';
 import { validateMongoIdParams } from '../../middleware/validators.js';
@@ -90,21 +89,21 @@ router.delete('/account', protectedRoutes, deleteAccount);
 // Must define specific paths BEFORE parameterized /:id
 // ========================================
 
-router.get('/all', adminAuth, requirePermission('manage_users'), getAllUsers);
-router.post('/create', adminAuth, requirePermission('manage_users'), createUserAdmin);
-router.get('/import/template', adminAuth, requirePermission('manage_users'), generalLimiter, getUserImportTemplate);
-router.post('/import/preview', adminAuth, requirePermission('manage_users'), uploadLimiter, uploadSingleSpreadsheet, handleMulterError, previewUserImport);
-router.post('/import/commit', adminAuth, requirePermission('manage_users'), uploadLimiter, commitUserImport);
-router.get('/analytics/admin/attention', adminAuth, requirePermission('manage_users'), getUsersNeedingAttention);
+router.get('/all', adminAuth, requireAdminOperation('users', 'view'), getAllUsers);
+router.post('/create', adminAuth, requireAdminOperation('users', 'create'), createUserAdmin);
+router.get('/import/template', adminAuth, requireAdminOperation('users', 'view'), generalLimiter, getUserImportTemplate);
+router.post('/import/preview', adminAuth, requireAdminOperation('users', 'create'), uploadLimiter, uploadSingleSpreadsheet, handleMulterError, previewUserImport);
+router.post('/import/commit', adminAuth, requireAdminOperation('users', 'create'), uploadLimiter, commitUserImport);
+router.get('/analytics/admin/attention', adminAuth, requireAdminOperation('users', 'view'), getUsersNeedingAttention);
 
 // Admin parameterized routes (must be after specific user paths)
-router.get('/:userId/analytics/admin', adminAuth, requirePermission('manage_users'), validateMongoIdParams('userId'), getUserAnalyticsAdmin);
-router.get('/:id', adminAuth, requirePermission('manage_users'), getUserById);
-router.patch('/:id', adminAuth, requirePermission('manage_users'), updateUserAdmin);
-router.delete('/:id', adminAuth, requirePermission('manage_users'), deleteUserAdmin);
-router.patch('/:id/membership', adminAuth, requirePermission('manage_users'), updateUserMembership);
-router.get('/:userId/enrollments', adminAuth, requirePermission('manage_users'), getUserEnrollments);
-router.get('/:userId/payments', adminAuth, requirePermission('manage_users'), getUserPayments);
-router.get('/:userId/activity', adminAuth, requirePermission('manage_users'), validateMongoIdParams('userId'), getUserActivity);
+router.get('/:userId/analytics/admin', adminAuth, requireAdminOperation('users', 'view'), validateMongoIdParams('userId'), getUserAnalyticsAdmin);
+router.get('/:id', adminAuth, requireAdminOperation('users', 'view'), getUserById);
+router.patch('/:id', adminAuth, requireAdminOperation('users', 'edit'), updateUserAdmin);
+router.delete('/:id', adminAuth, requireAdminOperation('users', 'delete'), deleteUserAdmin);
+router.patch('/:id/membership', adminAuth, requireAdminOperation('memberships', 'edit'), updateUserMembership);
+router.get('/:userId/enrollments', adminAuth, requireAdminOperation('users', 'view'), getUserEnrollments);
+router.get('/:userId/payments', adminAuth, requireAdminOperation('users', 'view'), getUserPayments);
+router.get('/:userId/activity', adminAuth, requireAdminOperation('users', 'view'), validateMongoIdParams('userId'), getUserActivity);
 
 export default router;

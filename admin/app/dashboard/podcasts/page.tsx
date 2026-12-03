@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { Search, Plus, Edit, Trash2, Mic, PlayCircle, ShoppingBag, IndianRupee } from 'lucide-react';
 import Image from 'next/image';
 import PodcastModal from '@/components/PodcastModal';
+import { useAuthStore } from '@/lib/store/authStore';
 
 interface Podcast {
     _id: string;
@@ -44,6 +45,10 @@ interface PodcastPurchase {
 }
 
 export default function PodcastsPage() {
+    const hasOperation = useAuthStore((s) => s.hasOperation);
+    const canCreate = hasOperation('podcasts', 'create');
+    const canEdit = hasOperation('podcasts', 'edit');
+    const canDelete = hasOperation('podcasts', 'delete');
     const [podcasts, setPodcasts] = useState<Podcast[]>([]);
     const [purchases, setPurchases] = useState<PodcastPurchase[]>([]);
     const [totalRevenue, setTotalRevenue] = useState(0);
@@ -131,13 +136,15 @@ export default function PodcastsPage() {
                     <h1 className="text-3xl font-bold text-gray-800">Podcasts Management</h1>
                     <p className="text-gray-500 mt-1">Manage audio content and meditations</p>
                 </div>
-                <button
-                    onClick={handleCreate}
-                    className="flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition duration-200 font-medium shadow-md"
-                >
-                    <Plus className="w-5 h-5" />
-                    <span>Create Podcast</span>
-                </button>
+                {canCreate && (
+                    <button
+                        onClick={handleCreate}
+                        className="flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition duration-200 font-medium shadow-md"
+                    >
+                        <Plus className="w-5 h-5" />
+                        <span>Create Podcast</span>
+                    </button>
+                )}
             </div>
 
             {/* Search Bar */}
@@ -225,25 +232,29 @@ export default function PodcastsPage() {
                                     </div>
 
                                     <div className="flex items-center gap-2">
-                                        <button
-                                            onClick={() => handleEdit(podcast)}
-                                            className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
-                                            title="Edit"
-                                        >
-                                            <Edit className="w-4 h-4" />
-                                        </button>
-                                        <button
-                                            onClick={() => handleDelete(podcast._id)}
-                                            disabled={deleting === podcast._id}
-                                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"
-                                            title="Delete"
-                                        >
-                                            {deleting === podcast._id ? (
-                                                <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
-                                            ) : (
-                                                <Trash2 className="w-4 h-4" />
-                                            )}
-                                        </button>
+                                        {canEdit && (
+                                            <button
+                                                onClick={() => handleEdit(podcast)}
+                                                className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
+                                                title="Edit"
+                                            >
+                                                <Edit className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                        {canDelete && (
+                                            <button
+                                                onClick={() => handleDelete(podcast._id)}
+                                                disabled={deleting === podcast._id}
+                                                className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"
+                                                title="Delete"
+                                            >
+                                                {deleting === podcast._id ? (
+                                                    <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                                                ) : (
+                                                    <Trash2 className="w-4 h-4" />
+                                                )}
+                                            </button>
+                                        )}
                                     </div>
                                 </div>
                             </div>

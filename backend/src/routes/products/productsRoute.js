@@ -1,7 +1,6 @@
 import express from 'express';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
-import { requirePermission } from '../../middleware/requirePermission.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import {
   createProduct,
   getAllProducts,
@@ -31,9 +30,9 @@ router.get('/:id', getProductById);
 router.get('/:id/reviews', getProductReviews);
 
 // Admin routes (New Simplified APIs)
-router.post('/admin/create', adminAuth, requirePermission('manage_shop'), createProductAdmin);
-router.put('/admin/:id', adminAuth, requirePermission('manage_shop'), updateProductAdmin);
-router.delete('/admin/:id', adminAuth, requirePermission('manage_shop'), deleteProductAdmin);
+router.post('/admin/create', adminAuth, requireAdminOperation('products', 'create'), createProductAdmin);
+router.put('/admin/:id', adminAuth, requireAdminOperation('products', 'edit'), updateProductAdmin);
+router.delete('/admin/:id', adminAuth, requireAdminOperation('products', 'delete'), deleteProductAdmin);
 
 // Protected routes (Original Shop Owner APIs)
 router.post('/create', protectedRoutes, createProduct);

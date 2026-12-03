@@ -1,7 +1,6 @@
 import express from 'express';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
-import { requirePermission } from '../../middleware/requirePermission.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import {
   createOrder,
   getAllOrders,
@@ -23,9 +22,9 @@ import {
 const router = express.Router();
 
 // Admin routes
-router.get('/all', adminAuth, requirePermission('manage_orders'), getAllOrders);
-router.get('/:id/admin', adminAuth, requirePermission('manage_orders'), getOrderDetailsAdmin);
-router.patch('/:id/status', adminAuth, requirePermission('manage_orders'), updateOrderStatusAdmin);
+router.get('/all', adminAuth, requireAdminOperation('orders', 'view'), getAllOrders);
+router.get('/:id/admin', adminAuth, requireAdminOperation('orders', 'view'), getOrderDetailsAdmin);
+router.patch('/:id/status', adminAuth, requireAdminOperation('orders', 'edit'), updateOrderStatusAdmin);
 
 // All other routes are protected
 router.use(protectedRoutes);

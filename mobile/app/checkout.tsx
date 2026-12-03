@@ -12,6 +12,7 @@ import { openPaymentLink, savePendingPaymentLink, clearPendingPaymentLinks } fro
 import { isRazorpayNativeAvailable, payWithRazorpayNative, buildPrefill } from '../utils/razorpayNative';
 import { useAuthStore } from '../store/authStore';
 import { useTheme } from '../hooks/useTheme';
+import CouponSection from '../components/CouponSection';
 
 export default function CheckoutScreen() {
   const { colors } = useTheme();
@@ -806,6 +807,11 @@ export default function CheckoutScreen() {
                         </View>
                     </View>
                 )}
+
+                {/* Coupons & Offers */}
+                <View style={styles.section}>
+                    <CouponSection variant="checkout" />
+                </View>
 
                 {/* Order Summary */}
                 <View style={styles.section}>

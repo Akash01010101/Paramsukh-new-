@@ -81,10 +81,8 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
             setFormData({
                 ...podcast,
                 source: normalizedSource,
-                accessType: isYoutube ? 'free' : (podcast.accessType || 'free'),
-                requiredMemberships: isYoutube
-                    ? []
-                    : (podcast.requiredMemberships || []).map(idOf).filter(Boolean),
+                accessType: isYoutube && podcast.accessType === 'paid' ? 'free' : (podcast.accessType || 'free'),
+                requiredMemberships: (podcast.requiredMemberships || []).map(idOf).filter(Boolean),
                 price: isYoutube ? 0 : (podcast.price || 0),
                 currencyCode: podcast.currencyCode || 'INR',
             });
@@ -203,11 +201,15 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                 requiredMemberships: (formData.requiredMemberships || []).map(idOf).filter(Boolean),
             };
 
-            // YouTube podcasts are always free.
-            if (payload.source === 'youtube') {
+            // YouTube podcasts cannot be one-time paid, but can be free or membership-restricted.
+            if (payload.source === 'youtube' && payload.accessType === 'paid') {
                 payload.accessType = 'free';
                 payload.price = 0;
-                payload.requiredMemberships = [];
+            } else if (payload.source === 'youtube') {
+                payload.price = 0;
+                if (payload.accessType !== 'membership') {
+                    payload.requiredMemberships = [];
+                }
             }
 
             // Validation
@@ -345,8 +347,7 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                                         onChange={() => setFormData({
                                             ...formData,
                                             source: 'youtube',
-                                            accessType: 'free',
-                                            requiredMemberships: [],
+                                            accessType: formData.accessType === 'paid' ? 'free' : formData.accessType,
                                             price: 0,
                                         })}
                                         className="w-4 h-4"
@@ -466,16 +467,15 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                             <select
                                 value={formData.accessType}
                                 onChange={(e) => setFormData({ ...formData, accessType: e.target.value as any })}
-                                disabled={formData.source === 'youtube'}
                                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-black"
                             >
                                 <option value="free">🔓 Free (Everyone)</option>
                                 <option value="membership">🔐 Membership Only</option>
-                                <option value="paid">💰 Paid</option>
+                                {formData.source !== 'youtube' && <option value="paid">💰 Paid</option>}
                             </select>
                             {formData.source === 'youtube' && (
                                 <p className="text-xs text-gray-500 mt-1">
-                                    YouTube podcasts are always free.
+                                    YouTube podcasts can be Free or restricted to selected Membership plans.
                                 </p>
                             )}
                         </div>

@@ -5,6 +5,7 @@ import { createRazorpayOrder, createRazorpayPaymentLink, verifyRazorpaySignature
 import { sendNotification } from '../notifications/notifications.controller.js';
 import { recordTransaction } from '../../services/transaction.service.js';
 import { sendEventRegistrationEmail } from '../../services/emailService.js';
+import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 import {
   applyPurchaseDiscount,
   createPurchaseDiscount,
@@ -97,6 +98,17 @@ export const registerForEvent = async (req, res) => {
         success: false,
         message: "Event not found"
       });
+    }
+
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const memCheck = await hasAnyRequiredMembership(userId, event.requiredMemberships);
+      if (!memCheck.hasAccess) {
+        return res.status(403).json({
+          success: false,
+          message: "This event requires an eligible membership plan.",
+          upgradeRequired: true
+        });
+      }
     }
 
     // Check if user can register
@@ -841,6 +853,16 @@ export const createEventRegistrationOrder = async (req, res) => {
         message: "Registration is not available for this event"
       });
     }
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const memCheck = await hasAnyRequiredMembership(userId, event.requiredMemberships);
+      if (!memCheck.hasAccess) {
+        return res.status(403).json({
+          success: false,
+          message: "This event requires an eligible membership plan.",
+          upgradeRequired: true
+        });
+      }
+    }
 
     const existing = await EventRegistration.findOne({ userId, eventId });
     if (existing && ['confirmed', 'attended'].includes(existing.status)) {
@@ -1219,6 +1241,16 @@ export const createEventRegistrationLink = async (req, res) => {
 
     const event = await Event.findById(eventId);
     if (!event) return res.status(404).json({ success: false, message: "Event not found" });
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const memCheck = await hasAnyRequiredMembership(userId, event.requiredMemberships);
+      if (!memCheck.hasAccess) {
+        return res.status(403).json({
+          success: false,
+          message: "This event requires an eligible membership plan.",
+          upgradeRequired: true
+        });
+      }
+    }
     if (!event.canRegister()) return res.status(400).json({ success: false, message: "Registration not available" });
 
     const basePrice = event.getCurrentPrice?.() ?? event.price ?? 0;

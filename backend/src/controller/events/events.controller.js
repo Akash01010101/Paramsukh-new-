@@ -6,20 +6,35 @@ import { getScopedIds } from '../../middleware/permissionScope.js';
 import { notifyNewEvent } from '../../services/notificationAutomation.service.js';
 import { sendNotification } from '../notifications/notifications.controller.js';
 import { cancelRegistrationWithSideEffects } from '../../services/eventRegistration.service.js';
+import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 
 const PUBLIC_EVENT_SELECT = '-__v -onlineMeetingLink';
 const ALLOWED_CURRENCIES = ['INR', 'USD', 'EUR'];
 
-const shapePublicEvent = (event) => {
+const shapePublicEvent = (event, isLocked = false) => {
   const raw = typeof event?.toObject === 'function' ? event.toObject() : { ...(event || {}) };
   delete raw.onlineMeetingLink;
   const taken = Number(raw.currentAttendees || 0) + Number(raw.reservedSeats || 0);
   return {
     ...raw,
+    isLocked,
     hasOnlineMeeting: raw.locationType === 'online',
     isFull: raw.maxAttendees != null && taken >= Number(raw.maxAttendees),
     spotsLeft: raw.maxAttendees == null ? null : Math.max(0, Number(raw.maxAttendees) - taken),
   };
+};
+
+const enrichPublicEventsWithAccess = async (events, userId) => {
+  return Promise.all(
+    events.map(async (ev) => {
+      let isLocked = false;
+      if (ev.accessType === 'membership' && (ev.requiredMemberships || []).length > 0) {
+        const check = await hasAnyRequiredMembership(userId, ev.requiredMemberships);
+        isLocked = !check.hasAccess;
+      }
+      return shapePublicEvent(ev, isLocked);
+    })
+  );
 };
 
 const validateEventFields = ({
@@ -94,6 +109,8 @@ export const createEvent = async (req, res) => {
       coordinates,
       category,
       tags,
+      accessType,
+      requiredMemberships,
       isPaid,
       price,
       currency,
@@ -145,9 +162,14 @@ export const createEvent = async (req, res) => {
       });
     }
 
+    const resolvedAccessType = accessType || (isPaid ? 'paid' : 'free');
+    const resolvedIsPaid = resolvedAccessType === 'paid';
+    const resolvedPrice = resolvedIsPaid ? price : 0;
+    const resolvedMemberships = resolvedAccessType === 'membership' && Array.isArray(requiredMemberships) ? requiredMemberships : [];
+
     const semanticError = validateEventFields({
-      isPaid,
-      price,
+      isPaid: resolvedIsPaid,
+      price: resolvedPrice,
       earlyBirdPrice,
       earlyBirdEndDate,
       startTime,
@@ -182,8 +204,10 @@ export const createEvent = async (req, res) => {
       coordinates,
       category,
       tags,
-      isPaid,
-      price,
+      accessType: resolvedAccessType,
+      requiredMemberships: resolvedMemberships,
+      isPaid: resolvedIsPaid,
+      price: resolvedPrice,
       currency,
       earlyBirdPrice,
       earlyBirdEndDate: earlyBirdEndDate ? new Date(earlyBirdEndDate) : null,
@@ -318,6 +342,7 @@ export const getAllEvents = async (req, res) => {
     // Execute query
     const [events, totalCount] = await Promise.all([
       Event.find(query)
+        .populate('requiredMemberships', 'title slug')
         .sort(sortOptions)
         .skip(skip)
         .limit(limitNum)
@@ -326,12 +351,13 @@ export const getAllEvents = async (req, res) => {
       Event.countDocuments(query)
     ]);
 
+    const enrichedEvents = await enrichPublicEventsWithAccess(events, req.user?._id);
     const totalPages = Math.ceil(totalCount / limitNum);
 
     return res.status(200).json({
       success: true,
       message: "Events fetched successfully",
-      events: events.map(shapePublicEvent),
+      events: enrichedEvents,
       pagination: {
         currentPage: pageNum,
         totalPages,
@@ -366,13 +392,21 @@ export const getEventById = async (req, res) => {
       });
     }
 
-    const event = await Event.findById(id).select(PUBLIC_EVENT_SELECT);
+    const event = await Event.findById(id)
+      .populate('requiredMemberships', 'title slug')
+      .select(PUBLIC_EVENT_SELECT);
 
     if (!event) {
       return res.status(404).json({
         success: false,
         message: "Event not found"
       });
+    }
+
+    let isLocked = false;
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const check = await hasAnyRequiredMembership(req.user?._id, event.requiredMemberships);
+      isLocked = !check.hasAccess;
     }
 
     // Get current price (considers early bird pricing)
@@ -382,7 +416,7 @@ export const getEventById = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",
-      event: shapePublicEvent(event),
+      event: shapePublicEvent(event, isLocked),
       meta: {
         currentPrice,
         canRegister,
@@ -454,13 +488,21 @@ export const getEventBySlug = async (req, res) => {
       });
     }
 
-    const event = await Event.findOne({ slug }).select(PUBLIC_EVENT_SELECT);
+    const event = await Event.findOne({ slug })
+      .populate('requiredMemberships', 'title slug')
+      .select(PUBLIC_EVENT_SELECT);
 
     if (!event) {
       return res.status(404).json({
         success: false,
         message: "Event not found"
       });
+    }
+
+    let isLocked = false;
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const check = await hasAnyRequiredMembership(req.user?._id, event.requiredMemberships);
+      isLocked = !check.hasAccess;
     }
 
     // Get current price (considers early bird pricing)
@@ -470,7 +512,7 @@ export const getEventBySlug = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",
-      event: shapePublicEvent(event),
+      event: shapePublicEvent(event, isLocked),
       meta: {
         currentPrice,
         canRegister,
@@ -511,6 +553,7 @@ export const updateEvent = async (req, res) => {
       'eventDate', 'eventTime', 'startTime', 'endTime', 'timezone',
       'location', 'locationType', 'address', 'onlineMeetingLink', 'coordinates',
       'category', 'tags',
+      'accessType', 'requiredMemberships',
       'isPaid', 'price', 'currency', 'earlyBirdPrice', 'earlyBirdEndDate',
       'maxAttendees', 'registrationRequired', 'registrationDeadline',
       'organizer',
@@ -567,6 +610,22 @@ export const updateEvent = async (req, res) => {
     });
     if (semanticError) {
       return res.status(400).json({ success: false, message: semanticError });
+    }
+
+    if (updateData.accessType) {
+      if (updateData.accessType === 'paid') {
+        updateData.isPaid = true;
+        updateData.requiredMemberships = [];
+      } else if (updateData.accessType === 'free') {
+        updateData.isPaid = false;
+        updateData.price = 0;
+        updateData.earlyBirdPrice = 0;
+        updateData.requiredMemberships = [];
+      } else if (updateData.accessType === 'membership') {
+        updateData.isPaid = false;
+        updateData.price = 0;
+        updateData.earlyBirdPrice = 0;
+      }
     }
 
     if (updateData.isPaid === false) {
@@ -725,16 +784,19 @@ export const getUpcomingEvents = async (req, res) => {
     }
 
     const events = await Event.find(query)
+      .populate('requiredMemberships', 'title slug')
       .sort({ startTime: 1 })
       .limit(Math.min(100, Math.max(1, parseInt(limit) || 10)))
       .select(PUBLIC_EVENT_SELECT)
       .lean();
 
+    const enrichedEvents = await enrichPublicEventsWithAccess(events, req.user?._id);
+
     return res.status(200).json({
       success: true,
       message: "Upcoming events fetched successfully",
-      events: events.map(shapePublicEvent),
-      count: events.length
+      events: enrichedEvents,
+      count: enrichedEvents.length
     });
 
   } catch (error) {
@@ -771,6 +833,7 @@ export const getPastEvents = async (req, res) => {
 
     const [events, totalCount] = await Promise.all([
       Event.find(query)
+        .populate('requiredMemberships', 'title slug')
         .sort({ eventDate: -1 })
         .skip(skip)
         .limit(limitNum)
@@ -779,10 +842,12 @@ export const getPastEvents = async (req, res) => {
       Event.countDocuments(query)
     ]);
 
+    const enrichedEvents = await enrichPublicEventsWithAccess(events, req.user?._id);
+
     return res.status(200).json({
       success: true,
       message: "Past events fetched successfully",
-      events: events.map(shapePublicEvent),
+      events: enrichedEvents,
       pagination: {
         currentPage: pageNum,
         totalPages: Math.ceil(totalCount / limitNum),

@@ -1,7 +1,6 @@
 import express from 'express';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
-import { requirePermission } from '../../middleware/requirePermission.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import {
   getNotifications,
   getUnreadCount,
@@ -29,18 +28,18 @@ const router = express.Router();
 // ========================================
 // Admin Routes
 // ========================================
-router.get('/all', adminAuth, requirePermission('manage_content'), getAllNotifications);
-router.post('/broadcast', adminAuth, requirePermission('manage_content'), sendBroadcastNotification);
+router.get('/all', adminAuth, requireAdminOperation('notifications', 'view'), getAllNotifications);
+router.post('/broadcast', adminAuth, requireAdminOperation('notifications', 'create'), sendBroadcastNotification);
 // Targeted / section-specific send
 // POST /api/notifications/send
 // Body: { title, message, section, userIds?, filters?, type, icon, priority, actionUrl }
-router.post('/send', adminAuth, requirePermission('manage_content'), sendSectionNotification);
-router.delete('/:id/admin', adminAuth, requirePermission('manage_content'), deleteNotificationAdmin);
-router.patch('/:id/read/admin', adminAuth, requirePermission('manage_content'), markNotificationReadAdmin);
+router.post('/send', adminAuth, requireAdminOperation('notifications', 'create'), sendSectionNotification);
+router.delete('/:id/admin', adminAuth, requireAdminOperation('notifications', 'delete'), deleteNotificationAdmin);
+router.patch('/:id/read/admin', adminAuth, requireAdminOperation('notifications', 'edit'), markNotificationReadAdmin);
 
 // Notification automation
-router.get('/automation/status', adminAuth, requirePermission('manage_content'), getNotificationAutomationStatus);
-router.post('/automation/daily-quote', adminAuth, requirePermission('manage_content'), triggerDailyMotivationQuotes);
+router.get('/automation/status', adminAuth, requireAdminOperation('notifications', 'view'), getNotificationAutomationStatus);
+router.post('/automation/daily-quote', adminAuth, requireAdminOperation('notifications', 'create'), triggerDailyMotivationQuotes);
 
 // ========================================
 // Protected User Routes

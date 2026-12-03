@@ -371,7 +371,25 @@ export default function CoursesScreen() {
   const [memberships, setMemberships] = useState<MembershipAccess[]>([]);
   const [entitlementPlanSlugs, setEntitlementPlanSlugs] = useState<Set<string>>(new Set());
   const [selectedCourseIds, setSelectedCourseIds] = useState<Set<string>>(new Set());
+  const [enrolledCourseIds, setEnrolledCourseIds] = useState<Set<string>>(new Set());
   const [accessError, setAccessError] = useState<string | null>(null);
+
+  const fetchEnrolledCourses = useCallback(async () => {
+    try {
+      const res = await apiClient.get('/enrollments/my-courses');
+      if (res.data?.success && Array.isArray(res.data?.enrollments)) {
+        setEnrolledCourseIds(
+          new Set(
+            res.data.enrollments
+              .map((e: any) => String(e?.courseId?._id || e?.courseId || ''))
+              .filter(Boolean)
+          )
+        );
+      }
+    } catch {
+      // ignore for unauthenticated users
+    }
+  }, []);
 
   const fetchMembershipCredits = useCallback(async () => {
     setCreditsLoading(true);
@@ -454,7 +472,8 @@ export default function CoursesScreen() {
     fetchCourses();
     loadPlanMetadata();
     fetchMembershipCredits();
-  }, [fetchCourses, loadPlanMetadata, fetchMembershipCredits]);
+    fetchEnrolledCourses();
+  }, [fetchCourses, loadPlanMetadata, fetchMembershipCredits, fetchEnrolledCourses]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -464,11 +483,12 @@ export default function CoursesScreen() {
         fetchCurrentSubscription(),
         loadPlanMetadata(),
         fetchMembershipCredits(),
+        fetchEnrolledCourses(),
       ]);
     } finally {
       setRefreshing(false);
     }
-  }, [fetchCourses, fetchCurrentSubscription, loadPlanMetadata, fetchMembershipCredits]);
+  }, [fetchCourses, fetchCurrentSubscription, loadPlanMetadata, fetchMembershipCredits, fetchEnrolledCourses]);
 
   // Refresh subscription + membership credits when screen comes into focus
   // (e.g., after purchase, course selection, or membership change)
@@ -476,7 +496,8 @@ export default function CoursesScreen() {
     useCallback(() => {
       fetchCurrentSubscription();
       fetchMembershipCredits();
-    }, [fetchCurrentSubscription, fetchMembershipCredits])
+      fetchEnrolledCourses();
+    }, [fetchCurrentSubscription, fetchMembershipCredits, fetchEnrolledCourses])
   );
 
   // Find any active credit-selection membership that can unlock this course.
@@ -489,6 +510,19 @@ export default function CoursesScreen() {
     [memberships],
   );
 
+  const navigateToCourseDetail = (module: Course) => {
+    router.push({
+      pathname: '/course-detail',
+      params: {
+        id: module._id,
+        title: module.title,
+        color: module.color,
+        duration: module.duration,
+        videos: module.totalVideos || 0,
+      },
+    });
+  };
+
   const handleCardPress = (module: Course, locked: boolean) => {
     if (locked) {
       const courseIdStr = String(module._id);
@@ -499,11 +533,11 @@ export default function CoursesScreen() {
       if (unlockMembership) {
         Alert.alert(
           'Unlock Course',
-          `Would you like to use 1 credit to unlock "${module.title}"?`,
+          `Would you like to use 1 credit to unlock "${module.title}", or preview the course details & free intro first?`,
           [
-            { text: 'Cancel', style: 'cancel' },
+            { text: 'Preview & Intro', onPress: () => navigateToCourseDetail(module) },
             {
-              text: 'Unlock',
+              text: 'Unlock with Credit',
               onPress: async () => {
                 try {
                   const res = await apiClient.post(`/membership/${unlockMembership.membershipId}/select-course`, {
@@ -543,21 +577,8 @@ export default function CoursesScreen() {
         );
         return;
       }
-
-      // Redirect to membership purchase screen
-      router.push('/(home)/my-membership');
-      return;
     }
-    router.push({
-      pathname: '/course-detail',
-      params: {
-        id: module._id,
-        title: module.title,
-        color: module.color,
-        duration: module.duration,
-        videos: module.totalVideos || 0,
-      },
-    });
+    navigateToCourseDetail(module);
   };
 
   const enrichedCourses = useMemo(
@@ -572,21 +593,26 @@ export default function CoursesScreen() {
   // with credits). Used to float purchased/unlocked courses to the top of each section.
   const isCourseAccessible = useCallback(
     (course: EnrichedCourse) => {
+      const courseIdStr = String(course._id);
+      if (enrolledCourseIds.has(courseIdStr)) return true;
+      const isIndividualPaid = !!(course.allowIndividualPurchase && (course.price || 0) > 0);
       const includedPlans = course.includedInPlans || [];
-      if (includedPlans.length === 0) return true;
+      if (includedPlans.length === 0) return !isIndividualPaid;
       const isEntitlementCovered = includedPlans.some((tag) =>
         entitlementPlanSlugs.has(canonicalizePlanTag(tag, planAliases)),
       );
-      return isEntitlementCovered || selectedCourseIds.has(String(course._id));
+      return isEntitlementCovered || selectedCourseIds.has(courseIdStr);
     },
-    [entitlementPlanSlugs, selectedCourseIds, planAliases],
+    [enrolledCourseIds, entitlementPlanSlugs, selectedCourseIds, planAliases],
   );
 
   const { freeCourses, paidCourses } = useMemo(() => {
     const free: typeof enrichedCourses = [];
     const paid: typeof enrichedCourses = [];
     enrichedCourses.forEach((course) => {
-      if (!course.includedInPlans || course.includedInPlans.length === 0) {
+      const isIndividualPaid = !!(course.allowIndividualPurchase && (course.price || 0) > 0);
+      const hasPlans = !!(course.includedInPlans && course.includedInPlans.length > 0);
+      if (!hasPlans && !isIndividualPaid) {
         free.push(course);
       } else {
         paid.push(course);
@@ -685,16 +711,17 @@ export default function CoursesScreen() {
     }
 
     const includedPlans = course.includedInPlans || [];
-    const isPaidCourse = includedPlans.length > 0;
-    // A course is unlocked when it is free, directly granted by an entitlement
-    // (non-selection) plan the user holds, or unlocked with credits in ANY of the
-    // user's active memberships. Previously this used only the newest membership,
-    // which locked courses from earlier plans.
+    const isIndividualPaid = !!(course.allowIndividualPurchase && (course.price || 0) > 0);
+    const isPaidCourse = includedPlans.length > 0 || isIndividualPaid;
+    const courseIdStr = String(course._id);
+    const isDirectlyEnrolled = enrolledCourseIds.has(courseIdStr);
+    // A course is unlocked when it is free, directly enrolled (e.g. individual purchase),
+    // granted by an entitlement plan, or unlocked with credits in ANY of the user's active memberships.
     const isEntitlementCovered = includedPlans.some((tag) =>
       entitlementPlanSlugs.has(canonicalizePlanTag(tag, planAliases)),
     );
-    const isCreditUnlocked = selectedCourseIds.has(String(course._id));
-    const accessible = !isPaidCourse || isEntitlementCovered || isCreditUnlocked;
+    const isCreditUnlocked = selectedCourseIds.has(courseIdStr);
+    const accessible = !isPaidCourse || isDirectlyEnrolled || isEntitlementCovered || isCreditUnlocked;
     const locked = !accessible;
     const categoryConfig = getCategoryConfig(course.category);
 
@@ -774,10 +801,24 @@ export default function CoursesScreen() {
             {course.description}
           </Text>
 
-          {/* Plan Badges */}
-          {course.dynamicPlanBadges && course.dynamicPlanBadges.length > 0 && (
+          {/* Plan, Intro & Price Badges */}
+          {(course.dynamicPlanBadges?.length > 0 || course.introVideoUrl || (course.allowIndividualPurchase && (course.price || 0) > 0)) && (
             <View style={styles.badgeContainer}>
-              {course.dynamicPlanBadges.map((plan) => (
+              {course.introVideoUrl ? (
+                <View style={[styles.planBadge, { backgroundColor: '#DCFCE7' }]}>
+                  <Text style={[styles.planBadgeText, { color: '#15803D' }]}>
+                    Free Intro
+                  </Text>
+                </View>
+              ) : null}
+              {course.allowIndividualPurchase && (course.price || 0) > 0 ? (
+                <View style={[styles.planBadge, { backgroundColor: '#FEF3C7' }]}>
+                  <Text style={[styles.planBadgeText, { color: '#B45309' }]}>
+                    Buy ₹{Number(course.price).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              ) : null}
+              {course.dynamicPlanBadges?.map((plan) => (
                 <View
                   key={plan.slug}
                   style={[styles.planBadge, { backgroundColor: `${plan.color}20` }]}

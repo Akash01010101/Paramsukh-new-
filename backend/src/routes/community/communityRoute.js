@@ -1,6 +1,6 @@
 import express from 'express';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { requirePermission } from '../../middleware/requirePermission.js';
 import {
   requireResourceScope,
@@ -55,22 +55,22 @@ import { runScheduledCleanup } from '../../controller/community/communityCleanup
 const router = express.Router();
 
 // Admin routes
-router.get('/all', adminAuth, requirePermission('manage_community'), getAllPosts);
-router.delete('/posts/:postId/admin', adminAuth, requirePermission('manage_community'), requirePostScope, validateMongoIdParams('postId'), deletePostAdmin);
-router.patch('/posts/:postId/pin', adminAuth, requirePermission('manage_community'), requirePostScope, validateMongoIdParams('postId'), togglePinPost);
-router.patch('/posts/:postId/block', adminAuth, requirePermission('manage_community'), requirePostScope, validateMongoIdParams('postId'), toggleBlockPost);
-router.post('/admin/users/:userId/posting-block', adminAuth, requirePermission('manage_community'), validateMongoIdParams('userId'), setUserPostingBlock);
-router.post('/admin/posts', adminAuth, requirePermission('manage_community'), communityPostLimiter, sanitizePostContent, validateCreatePost, createPostAdmin);
-router.get('/admin/groups', adminAuth, requirePermission('manage_community'), getAdminGroups);
-router.get('/admin/groups/general', adminAuth, requirePermission('manage_community'), getGeneralGroup);
-router.patch('/admin/groups/general', adminAuth, requirePermission('manage_community'), updateGeneralGroup);
-router.get('/admin/posts/:postId/comments', adminAuth, requirePermission('manage_community'), requirePostScope, validateMongoIdParams('postId'), getPostCommentsAdmin);
-router.patch('/admin/posts/:postId/resolve', adminAuth, requirePermission('manage_community'), requirePostScope, validateMongoIdParams('postId'), resolveQuestionAdmin);
-router.patch('/admin/posts/:postId/accept-answer', adminAuth, requirePermission('manage_community'), requirePostScope, validateMongoIdParams('postId'), acceptAnswerAdmin);
-router.get('/admin/mentors', adminAuth, requirePermission('manage_community'), getAdminMentors);
-router.post('/admin/mentors', adminAuth, requirePermission('manage_community'), createMentorAdmin);
-router.patch('/admin/mentors/:mentorId', adminAuth, requirePermission('manage_community'), validateMongoIdParams('mentorId'), updateMentorAdmin);
-router.delete('/admin/mentors/:mentorId', adminAuth, requirePermission('manage_community'), validateMongoIdParams('mentorId'), deactivateMentorAdmin);
+router.get('/all', adminAuth, requireAdminOperation('community', 'view'), getAllPosts);
+router.delete('/posts/:postId/admin', adminAuth, requireAdminOperation('community', 'delete'), requirePostScope, validateMongoIdParams('postId'), deletePostAdmin);
+router.patch('/posts/:postId/pin', adminAuth, requireAdminOperation('community', 'edit'), requirePostScope, validateMongoIdParams('postId'), togglePinPost);
+router.patch('/posts/:postId/block', adminAuth, requireAdminOperation('community', 'edit'), requirePostScope, validateMongoIdParams('postId'), toggleBlockPost);
+router.post('/admin/users/:userId/posting-block', adminAuth, requireAdminOperation('community', 'edit'), validateMongoIdParams('userId'), setUserPostingBlock);
+router.post('/admin/posts', adminAuth, requireAdminOperation('community', 'create'), communityPostLimiter, sanitizePostContent, validateCreatePost, createPostAdmin);
+router.get('/admin/groups', adminAuth, requireAdminOperation('community', 'view'), getAdminGroups);
+router.get('/admin/groups/general', adminAuth, requireAdminOperation('community', 'view'), getGeneralGroup);
+router.patch('/admin/groups/general', adminAuth, requireAdminOperation('community', 'edit'), updateGeneralGroup);
+router.get('/admin/posts/:postId/comments', adminAuth, requireAdminOperation('community', 'view'), requirePostScope, validateMongoIdParams('postId'), getPostCommentsAdmin);
+router.patch('/admin/posts/:postId/resolve', adminAuth, requireAdminOperation('community', 'edit'), requirePostScope, validateMongoIdParams('postId'), resolveQuestionAdmin);
+router.patch('/admin/posts/:postId/accept-answer', adminAuth, requireAdminOperation('community', 'edit'), requirePostScope, validateMongoIdParams('postId'), acceptAnswerAdmin);
+router.get('/admin/mentors', adminAuth, requireAdminOperation('community', 'view'), getAdminMentors);
+router.post('/admin/mentors', adminAuth, requireAdminOperation('community', 'create'), createMentorAdmin);
+router.patch('/admin/mentors/:mentorId', adminAuth, requireAdminOperation('community', 'edit'), validateMongoIdParams('mentorId'), updateMentorAdmin);
+router.delete('/admin/mentors/:mentorId', adminAuth, requireAdminOperation('community', 'delete'), validateMongoIdParams('mentorId'), deactivateMentorAdmin);
 
 // Mentor Groups (admin management)
 router.get('/admin/mentor-groups', adminAuth, requirePermission('manage_mentor_groups'), listMentorGroupsAdmin);
@@ -85,8 +85,8 @@ router.get('/admin/mentor-groups/:groupId/members', adminAuth, requirePermission
 router.post('/admin/mentor-groups/:groupId/members', adminAuth, requirePermission('manage_mentor_groups'), validateMongoIdParams('groupId'), requireResourceScope('manage_mentor_groups', 'groupId'), addMentorGroupMembersAdmin);
 router.delete('/admin/mentor-groups/:groupId/members/:userId', adminAuth, requirePermission('manage_mentor_groups'), validateMongoIdParams('groupId'), validateMongoIdParams('userId'), requireResourceScope('manage_mentor_groups', 'groupId'), removeMentorGroupMemberAdmin);
 router.delete('/admin/mentor-groups/:groupId/linked-groups/:communityId', adminAuth, requirePermission('manage_mentor_groups'), validateMongoIdParams('groupId'), validateMongoIdParams('communityId'), requireResourceScope('manage_mentor_groups', 'groupId'), detachMentorGroupCommunityAdmin);
-router.delete('/comments/:commentId/admin', adminAuth, requirePermission('manage_community'), requireCommentScope, validateMongoIdParams('commentId'), deleteCommentAdmin);
-router.get('/admin/cleanup-expired', adminAuth, requirePermission('manage_community'), runScheduledCleanup);  // Scheduled cleanup endpoint
+router.delete('/comments/:commentId/admin', adminAuth, requireAdminOperation('community', 'delete'), requireCommentScope, validateMongoIdParams('commentId'), deleteCommentAdmin);
+router.get('/admin/cleanup-expired', adminAuth, requireAdminOperation('community', 'delete'), runScheduledCleanup);  // Scheduled cleanup endpoint
 
 // All other community routes require authentication
 router.use(protectedRoutes);

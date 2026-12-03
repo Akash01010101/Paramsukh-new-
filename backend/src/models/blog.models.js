@@ -23,6 +23,15 @@ const blogSchema = new mongoose.Schema({
         default: 'Admin',
         trim: true,
     },
+    accessType: {
+        type: String,
+        enum: ['free', 'membership'],
+        default: 'free',
+    },
+    requiredMemberships: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'MembershipPlan',
+    }],
     category: {
         type: String,
         enum: ['Spirituality', 'Mindfulness', 'Meditation', 'Scripture', 'Discourse', 'Wellness', 'Community', 'Other'],

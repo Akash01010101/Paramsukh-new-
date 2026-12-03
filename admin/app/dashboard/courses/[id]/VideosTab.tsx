@@ -15,6 +15,7 @@ interface Video {
     thumbnailUrl?: string;
     order?: number;
     description?: string;
+    isFree?: boolean;
 }
 
 interface VideosTabProps {
@@ -32,6 +33,7 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
         duration: 0,
         thumbnailUrl: '',
         description: '',
+        isFree: false,
     });
     const [submitting, setSubmitting] = useState(false);
     const [uploading, setUploading] = useState(false);
@@ -118,6 +120,7 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
                 duration: durationStringToMinutes(video.duration),
                 thumbnailUrl: video.thumbnailUrl ?? '',
                 description: video.description ?? '',
+                isFree: Boolean(video.isFree),
             });
         } else {
             setEditingVideo(null);
@@ -127,6 +130,7 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
                 duration: 0,
                 thumbnailUrl: '',
                 description: '',
+                isFree: false,
             });
         }
         setIsModalOpen(true);
@@ -142,6 +146,7 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
             duration: 0,
             thumbnailUrl: '',
             description: '',
+            isFree: false,
         });
     };
 
@@ -269,6 +274,7 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
             videoUrl: formData.url,
             thumbnailUrl: formData.thumbnailUrl,
             order: editingVideo?.order ?? getNextOrder(),
+            isFree: formData.isFree,
         };
 
         try {
@@ -377,7 +383,14 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
                             <div className="flex-1">
                                 <div className="flex items-start justify-between">
                                     <div>
-                                        <h3 className="font-medium text-gray-900">{video.title}</h3>
+                                        <div className="flex items-center gap-2">
+                                            <h3 className="font-medium text-gray-900">{video.title}</h3>
+                                            {video.isFree && (
+                                                <span className="px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-700 rounded-full">
+                                                    FREE PREVIEW
+                                                </span>
+                                            )}
+                                        </div>
                                         {video.description && (
                                             <p className="text-sm text-gray-600 mt-1">{video.description}</p>
                                         )}
@@ -580,6 +593,19 @@ export default function VideosTab({ courseId, videos, onUpdate }: VideosTabProps
                                         placeholder="Brief description of the video content..."
                                     />
                                 </div>
+
+                                <label className="flex items-center gap-2.5 p-3 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={formData.isFree}
+                                        onChange={(e) => setFormData({ ...formData, isFree: e.target.checked })}
+                                        className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                                    />
+                                    <div>
+                                        <span className="text-sm font-semibold text-emerald-900">Free Preview / Intro Lesson</span>
+                                        <p className="text-xs text-emerald-700">Allow users to watch this video without purchasing the course or a membership.</p>
+                                    </div>
+                                </label>
                             </div>
 
                             <div className="flex justify-end gap-3 mt-6">

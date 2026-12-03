@@ -1,4 +1,5 @@
 import Blog from '../../models/blog.models.js';
+import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 
 const DEFAULT_PAGE = 1;
 const DEFAULT_LIMIT = 10;
@@ -34,6 +35,7 @@ export const getAllBlogs = async (req, res) => {
 
         const [blogs, total] = await Promise.all([
             Blog.find(match)
+                .populate('requiredMemberships', 'title slug')
                 .sort({ createdAt: -1 })
                 .skip(skip)
                 .limit(limit)
@@ -41,13 +43,32 @@ export const getAllBlogs = async (req, res) => {
             Blog.countDocuments(match),
         ]);
 
+        const userId = req.user?._id;
+        const enriched = await Promise.all(
+            blogs.map(async (b) => {
+                let isLocked = false;
+                if (b.accessType === 'membership' && (b.requiredMemberships || []).length > 0) {
+                    const check = await hasAnyRequiredMembership(userId, b.requiredMemberships);
+                    isLocked = !check.hasAccess;
+                }
+                if (isLocked) {
+                    return {
+                        ...b,
+                        content: b.content ? `${b.content.slice(0, 140)}...` : '',
+                        isLocked,
+                    };
+                }
+                return { ...b, isLocked };
+            })
+        );
+
         res.status(200).json({
             success: true,
-            count: blogs.length,
+            count: enriched.length,
             total,
             page,
             totalPages: Math.ceil(total / limit),
-            data: { blogs },
+            data: { blogs: enriched },
         });
     } catch (error) {
         console.error('Get All Blogs Error:', error);
@@ -81,7 +102,9 @@ export const getBlogCategories = async (_req, res) => {
 // Get single blog details
 export const getBlogDetails = async (req, res) => {
     try {
-        const blog = await Blog.findOne({ _id: req.params.id, deletedAt: null }).lean();
+        const blog = await Blog.findOne({ _id: req.params.id, deletedAt: null })
+            .populate('requiredMemberships', 'title slug')
+            .lean();
 
         if (!blog) {
             return res.status(404).json({
@@ -90,9 +113,18 @@ export const getBlogDetails = async (req, res) => {
             });
         }
 
+        let isLocked = false;
+        if (blog.accessType === 'membership' && (blog.requiredMemberships || []).length > 0) {
+            const check = await hasAnyRequiredMembership(req.user?._id, blog.requiredMemberships);
+            isLocked = !check.hasAccess;
+        }
+        const payload = isLocked
+            ? { ...blog, content: blog.content ? `${blog.content.slice(0, 180)}...` : '', isLocked }
+            : { ...blog, isLocked };
+
         res.status(200).json({
             success: true,
-            data: { blog },
+            data: { blog: payload },
         });
     } catch (error) {
         console.error('Get Blog Details Error:', error);
@@ -107,12 +139,24 @@ export const getBlogDetails = async (req, res) => {
 // Create a new blog (admin only)
 export const createBlog = async (req, res) => {
     try {
-        const { title, content, excerpt, imageUrl, author, category, tags, readTime } = req.body;
+        const { title, content, excerpt, imageUrl, author, category, tags, readTime, accessType, requiredMemberships } = req.body;
 
         if (!title || !content) {
             return res.status(400).json({
                 success: false,
                 message: 'Title and content are required',
+            });
+        }
+
+        const resolvedAccessType = accessType === 'membership' ? 'membership' : 'free';
+        const resolvedMemberships = resolvedAccessType === 'membership' && Array.isArray(requiredMemberships)
+            ? requiredMemberships
+            : [];
+
+        if (resolvedAccessType === 'membership' && resolvedMemberships.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'At least one membership plan must be selected',
             });
         }
 
@@ -125,6 +169,8 @@ export const createBlog = async (req, res) => {
             category: category || 'Other',
             tags: tags || [],
             readTime: readTime || Math.max(1, Math.ceil(content.split(/\s+/).length / 200)),
+            accessType: resolvedAccessType,
+            requiredMemberships: resolvedMemberships,
         });
 
         res.status(201).json({
@@ -144,7 +190,7 @@ export const createBlog = async (req, res) => {
 // Update a blog (admin only)
 export const updateBlog = async (req, res) => {
     try {
-        const { title, content, excerpt, imageUrl, author, category, tags, readTime } = req.body;
+        const { title, content, excerpt, imageUrl, author, category, tags, readTime, accessType, requiredMemberships } = req.body;
 
         const blog = await Blog.findOne({ _id: req.params.id, deletedAt: null });
 
@@ -152,6 +198,20 @@ export const updateBlog = async (req, res) => {
             return res.status(404).json({
                 success: false,
                 message: 'Blog not found',
+            });
+        }
+
+        const resolvedAccessType = accessType !== undefined
+            ? (accessType === 'membership' ? 'membership' : 'free')
+            : blog.accessType;
+        const resolvedMemberships = resolvedAccessType === 'membership'
+            ? (Array.isArray(requiredMemberships) ? requiredMemberships : blog.requiredMemberships)
+            : [];
+
+        if (resolvedAccessType === 'membership' && (!resolvedMemberships || resolvedMemberships.length === 0)) {
+            return res.status(400).json({
+                success: false,
+                message: 'At least one membership plan must be selected',
             });
         }
 
@@ -169,6 +229,8 @@ export const updateBlog = async (req, res) => {
         if (category !== undefined) blog.category = category;
         if (tags !== undefined) blog.tags = tags;
         if (readTime !== undefined) blog.readTime = readTime;
+        blog.accessType = resolvedAccessType;
+        blog.requiredMemberships = resolvedMemberships;
 
         await blog.save();
 

@@ -1,5 +1,7 @@
 import { User } from '../models/user.models.js';
 import { UserMembership } from '../models/userMembership.models.js';
+import { MembershipPlan } from '../models/membershipPlan.models.js';
+import { Enrollment } from '../models/enrollment.models.js';
 import { resolveMembershipPlanInheritanceFromPlan, resolveMembershipPlanInheritanceBySlug, normalizePlanSlug } from './membershipPlan.service.js';
 
 const normalize = (value) => String(value || '').trim().toLowerCase();
@@ -173,15 +175,32 @@ export const evaluateCourseEnrollmentAccess = async ({
     };
   }
 
-  const isCourseFree = !course.includedInPlans || course.includedInPlans.length === 0;
+  const isCourseFree = (!course.includedInPlans || course.includedInPlans.length === 0) && !course.allowIndividualPurchase;
+
+  // Allow lifetime access if user purchased the course individually or received an admin grant
+  const existingEnrollment = await Enrollment.findOne({
+    userId,
+    courseId: course._id,
+    accessSource: { $in: ['purchase', 'admin_grant'] },
+  }).select('_id accessSource').lean();
+  if (existingEnrollment) {
+    return {
+      allowed: true,
+      reason: existingEnrollment.accessSource === 'purchase' ? 'purchased' : 'already_enrolled',
+      entitlement,
+    };
+  }
 
   if (!isCourseFree && !entitlement.isPaid) {
     return {
       allowed: false,
       reason: 'plan_required',
-      message: 'This course requires an active membership plan.',
+      message: course.allowIndividualPurchase && course.price > 0
+        ? 'Purchase this course or activate an eligible membership plan.'
+        : 'This course requires an active membership plan.',
       statusCode: 403,
       upgradeRequired: true,
+      canPurchaseIndividually: !!(course.allowIndividualPurchase && course.price > 0),
     };
   }
 
@@ -248,9 +267,12 @@ export const evaluateCourseEnrollmentAccess = async ({
   return {
     allowed: false,
     reason: 'course_not_included',
-    message: `Your ${entitlement.planSlug} plan does not include this course.`,
+    message: course.allowIndividualPurchase && course.price > 0
+      ? 'Purchase this course individually or upgrade your membership plan.'
+      : `Your ${entitlement.planSlug} plan does not include this course.`,
     statusCode: 403,
     upgradeRequired: true,
+    canPurchaseIndividually: !!(course.allowIndividualPurchase && course.price > 0),
   };
 };
 
@@ -270,7 +292,7 @@ export const evaluateCommunityAccess = async (userId) => {
     };
   }
 
-  // Free users / no plan — no community access
+  // Free users / no plan — no plan-level community access (handled separately via General group)
   return {
     hasAccess: false,
     reason: 'free_plan',
@@ -278,4 +300,40 @@ export const evaluateCommunityAccess = async (userId) => {
     status: entitlement.user.subscriptionStatus,
     isFreeUser: true,
   };
+};
+
+export const hasAnyRequiredMembership = async (userId, requiredMembershipIds = []) => {
+  const required = (Array.isArray(requiredMembershipIds) ? requiredMembershipIds : [])
+    .map((id) => String(id?._id || id || '').trim())
+    .filter(Boolean);
+
+  if (required.length === 0) {
+    return { hasAccess: true, reason: 'no_membership_required' };
+  }
+
+  if (!userId) {
+    return { hasAccess: false, reason: 'authentication_required' };
+  }
+
+  const requiredSet = new Set(required);
+  const entitlement = await getUserEntitlementContext(userId);
+  if (!entitlement?.isPaid) {
+    return { hasAccess: false, reason: 'membership_required' };
+  }
+
+  const entitledPlanIds = new Set((entitlement.planIds || []).map(String));
+  if (entitledPlanIds.size === 0 && entitlement.planSlugs?.length) {
+    const plans = await MembershipPlan.find({
+      slug: { $in: entitlement.planSlugs },
+    }).select('_id').lean();
+    plans.forEach((plan) => entitledPlanIds.add(String(plan._id)));
+  }
+
+  for (const planIdStr of entitledPlanIds) {
+    if (requiredSet.has(planIdStr)) {
+      return { hasAccess: true, reason: 'membership_matched', planId: planIdStr };
+    }
+  }
+
+  return { hasAccess: false, reason: 'membership_required' };
 };

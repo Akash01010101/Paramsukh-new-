@@ -261,6 +261,43 @@ export default function BlogDetailScreen() {
             </Text>
           )}
           <Text style={styles.content}>{currentBlog.content}</Text>
+
+          {currentBlog.isLocked && (
+            <View
+              style={{
+                marginTop: 24,
+                backgroundColor: colors.surfaceSecondary,
+                borderWidth: 1,
+                borderColor: '#FDE68A',
+                borderRadius: 16,
+                padding: 18,
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Ionicons name="lock-closed" size={28} color="#D97706" />
+              <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text, textAlign: 'center' }}>
+                Members-Only Article
+              </Text>
+              <Text style={{ fontSize: 13, color: colors.textSecondary, textAlign: 'center', lineHeight: 19 }}>
+                Upgrade your membership plan to read the full article.
+              </Text>
+              <TouchableOpacity
+                onPress={() => router.push('/(home)/my-membership')}
+                style={{
+                  marginTop: 4,
+                  backgroundColor: '#F1842D',
+                  paddingHorizontal: 22,
+                  paddingVertical: 11,
+                  borderRadius: 12,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                  Upgrade Membership
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
       </ScrollView>
     </View>

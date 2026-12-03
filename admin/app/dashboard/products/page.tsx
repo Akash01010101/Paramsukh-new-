@@ -3,8 +3,9 @@
 import { useEffect, useState } from 'react';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
-import { Search, Plus, Edit, Trash2, Package as PackageIcon, X, Upload, Save, ExternalLink } from 'lucide-react';
+import { Search, Plus, Edit, Trash2, Package as PackageIcon, X, Upload, Save, ExternalLink, ArrowUp, ArrowDown, Star } from 'lucide-react';
 import Image from 'next/image';
+import { useAuthStore } from '@/lib/store/authStore';
 
 interface ProductImage {
     url: string;
@@ -28,6 +29,10 @@ interface Product {
 }
 
 export default function ProductsPage() {
+    const hasOperation = useAuthStore((s) => s.hasOperation);
+    const canCreate = hasOperation('products', 'create');
+    const canEdit = hasOperation('products', 'edit');
+    const canDelete = hasOperation('products', 'delete');
     const [products, setProducts] = useState<Product[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -159,6 +164,26 @@ export default function ProductsPage() {
         setFormData(prev => ({ ...prev, images: prev.images.filter((_, i) => i !== index) }));
     };
 
+    const moveImage = (index: number, direction: -1 | 1) => {
+        setFormData(prev => {
+            const next = [...prev.images];
+            const target = index + direction;
+            if (target < 0 || target >= next.length) return prev;
+            [next[index], next[target]] = [next[target], next[index]];
+            return { ...prev, images: next };
+        });
+    };
+
+    const setPrimaryImage = (index: number) => {
+        if (index === 0) return;
+        setFormData(prev => {
+            const next = [...prev.images];
+            const [picked] = next.splice(index, 1);
+            next.unshift(picked);
+            return { ...prev, images: next };
+        });
+    };
+
     const getImageUrls = (p: Product): string[] => {
         if (!p.images?.length) return [];
         return p.images.map(img => typeof img === 'string' ? img : (img as ProductImage).url);
@@ -198,17 +223,19 @@ export default function ProductsPage() {
                     <h1 className="text-3xl font-bold text-secondary">Products Management</h1>
                     <p className="text-accent mt-1">Manage marketplace products</p>
                 </div>
-                <button
-                    onClick={() => {
-                        setEditingProduct(null);
-                        setFormData({ name: '', description: '', price: '', category: '', stock: '', productType: 'regular', externalLink: '', images: [] });
-                        setIsModalOpen(true);
-                    }}
-                    className="flex items-center space-x-2 px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-lg transition duration-200 font-medium"
-                >
-                    <Plus className="w-5 h-5" />
-                    <span>Add Product</span>
-                </button>
+                {canCreate && (
+                    <button
+                        onClick={() => {
+                            setEditingProduct(null);
+                            setFormData({ name: '', description: '', price: '', category: '', stock: '', productType: 'regular', externalLink: '', images: [] });
+                            setIsModalOpen(true);
+                        }}
+                        className="flex items-center space-x-2 px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-lg transition duration-200 font-medium"
+                    >
+                        <Plus className="w-5 h-5" />
+                        <span>Add Product</span>
+                    </button>
+                )}
             </div>
 
             {/* Product Modal */}
@@ -331,13 +358,18 @@ export default function ProductsPage() {
                                     <p className="text-xs text-gray-500 mb-2">Add multiple images; they will be shown as a slider. First image is primary.</p>
                                     <div className="space-y-2">
                                         {formData.images.map((url, index) => (
-                                            <div key={index} className="flex gap-2 items-center">
+                                            <div key={index} className="flex gap-2 items-center bg-gray-50 p-2 rounded-lg border border-gray-200">
                                                 <div className="relative w-16 h-16 rounded-lg overflow-hidden bg-gray-100 flex-shrink-0">
                                                     <Image src={url} alt="" fill className="object-cover" unoptimized />
+                                                    {index === 0 && (
+                                                        <span className="absolute bottom-0 inset-x-0 bg-primary text-white text-[10px] font-bold text-center py-0.5">
+                                                            PRIMARY
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <input
                                                     type="url"
-                                                    className="flex-1 px-3 py-2 border rounded-lg text-sm text-black"
+                                                    className="flex-1 px-3 py-2 border rounded-lg text-sm text-black bg-white"
                                                     value={url}
                                                     onChange={e => {
                                                         const next = [...formData.images];
@@ -346,14 +378,44 @@ export default function ProductsPage() {
                                                     }}
                                                     placeholder="Image URL"
                                                 />
-                                                <button
-                                                    type="button"
-                                                    onClick={() => removeImage(index)}
-                                                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
-                                                    title="Remove"
-                                                >
-                                                    <Trash2 className="w-4 h-4" />
-                                                </button>
+                                                <div className="flex items-center gap-1">
+                                                    {index > 0 && (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setPrimaryImage(index)}
+                                                            className="p-1.5 text-amber-600 hover:bg-amber-50 rounded-lg"
+                                                            title="Set as Primary"
+                                                        >
+                                                            <Star className="w-4 h-4" />
+                                                        </button>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => moveImage(index, -1)}
+                                                        disabled={index === 0}
+                                                        className="p-1.5 text-gray-600 hover:bg-gray-200 rounded-lg disabled:opacity-30"
+                                                        title="Move Up"
+                                                    >
+                                                        <ArrowUp className="w-4 h-4" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => moveImage(index, 1)}
+                                                        disabled={index === formData.images.length - 1}
+                                                        className="p-1.5 text-gray-600 hover:bg-gray-200 rounded-lg disabled:opacity-30"
+                                                        title="Move Down"
+                                                    >
+                                                        <ArrowDown className="w-4 h-4" />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeImage(index)}
+                                                        className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg"
+                                                        title="Remove"
+                                                    >
+                                                        <Trash2 className="w-4 h-4" />
+                                                    </button>
+                                                </div>
                                             </div>
                                         ))}
                                         <div className="flex gap-2">
@@ -461,20 +523,24 @@ export default function ProductsPage() {
                                     )}
                                 </div>
                                 <div className="absolute top-2 right-2 flex space-x-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                                    <button
-                                        onClick={() => openEditModal(product)}
-                                        className="p-2 bg-white/90 text-primary hover:bg-white rounded-full shadow-lg transition"
-                                        title="Edit"
-                                    >
-                                        <Edit className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(product._id)}
-                                        className="p-2 bg-white/90 text-red-600 hover:bg-white rounded-full shadow-lg transition"
-                                        title="Delete"
-                                    >
-                                        <Trash2 className="w-4 h-4" />
-                                    </button>
+                                    {canEdit && (
+                                        <button
+                                            onClick={() => openEditModal(product)}
+                                            className="p-2 bg-white/90 text-primary hover:bg-white rounded-full shadow-lg transition"
+                                            title="Edit"
+                                        >
+                                            <Edit className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                    {canDelete && (
+                                        <button
+                                            onClick={() => handleDelete(product._id)}
+                                            className="p-2 bg-white/90 text-red-600 hover:bg-white rounded-full shadow-lg transition"
+                                            title="Delete"
+                                        >
+                                            <Trash2 className="w-4 h-4" />
+                                        </button>
+                                    )}
                                 </div>
                             </div>
 

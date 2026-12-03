@@ -99,6 +99,12 @@ export interface Course {
     status: 'draft' | 'published' | 'archived';
     includedInPlans: string[];
     strictVideoOrder?: boolean;
+    introVideoUrl?: string;
+    allowIndividualPurchase?: boolean;
+    price?: number;
+    currencyCode?: string;
+    hasAccess?: boolean;
+    accessSource?: string | null;
 
     // Content Statistics
     totalVideos: number;

@@ -304,6 +304,11 @@ const courseSchema = new mongoose.Schema({
     type: String,
     default: null
   },
+  introVideoUrl: {
+    type: String,
+    default: null,
+    trim: true
+  },
 
   // Course Structure
   duration: {
@@ -359,6 +364,21 @@ const courseSchema = new mongoose.Schema({
     lowercase: true,
     default: []
   }],
+  allowIndividualPurchase: {
+    type: Boolean,
+    default: false
+  },
+  price: {
+    type: Number,
+    default: 0,
+    min: 0
+  },
+  currencyCode: {
+    type: String,
+    default: 'INR',
+    trim: true,
+    uppercase: true
+  },
 
   // Pricing & Access
   // Note: Course access is controlled by subscription plan limits, not individual course requirements

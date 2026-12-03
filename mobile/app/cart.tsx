@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import apiClient from '../utils/apiClient';
 import { API_URL } from '../config/api';
 import { useTheme } from '../hooks/useTheme';
+import CouponSection from '../components/CouponSection';
 
 export default function CartScreen() {
   const { colors } = useTheme();
@@ -333,15 +334,10 @@ export default function CartScreen() {
         updateCartItem,
         removeFromCart,
         clearCart,
-        applyCoupon,
-        removeCoupon,
         isLoading,
-        error: cartError,
     } = useCartStore();
     const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
     const [referralPoints, setReferralPoints] = useState(0);
-    const [couponCode, setCouponCode] = useState('');
-    const [applyingCoupon, setApplyingCoupon] = useState(false);
     const insets = useSafeAreaInsets();
 
     useEffect(() => {
@@ -375,26 +371,6 @@ export default function CartScreen() {
                 { text: "Remove", style: "destructive", onPress: () => removeFromCart(itemId) }
             ]
         );
-    };
-
-    const handleApplyCoupon = async () => {
-        const code = couponCode.trim();
-        if (!code) {
-            Alert.alert('Coupon Code Required', 'Enter a coupon code to apply.');
-            return;
-        }
-        setApplyingCoupon(true);
-        const success = await applyCoupon(code);
-        setApplyingCoupon(false);
-        if (success) {
-            setCouponCode('');
-        } else {
-            Alert.alert('Coupon Not Applied', cartError || 'Please check the code and try again.');
-        }
-    };
-
-    const handleRemoveCoupon = async () => {
-        await removeCoupon();
     };
 
     const handleClearCart = () => {
@@ -507,59 +483,17 @@ export default function CartScreen() {
                 ))}
 
                 {/* Coupon / Offer */}
-                <View style={styles.couponCard}>
-                    <View style={styles.couponTitleRow}>
-                        <Ionicons name="pricetag-outline" size={18} color={colors.primary} />
-                        <Text style={styles.couponTitle}>Coupons & Offers</Text>
-                    </View>
-
-                    {cart.coupon?.code ? (
-                        <View style={styles.couponAppliedRow}>
-                            <Text style={styles.couponAppliedText}>Coupon {cart.coupon.code} applied</Text>
-                            <TouchableOpacity onPress={handleRemoveCoupon} disabled={isLoading}>
-                                <Text style={styles.couponRemoveText}>Remove</Text>
-                            </TouchableOpacity>
-                        </View>
-                    ) : (
-                        <View style={styles.couponInputRow}>
-                            <TextInput
-                                style={styles.couponInput}
-                                value={couponCode}
-                                onChangeText={setCouponCode}
-                                placeholder="Enter coupon code"
-                                placeholderTextColor={colors.textSecondary}
-                                autoCapitalize="characters"
-                                editable={!applyingCoupon}
-                            />
-                            <TouchableOpacity
-                                style={styles.couponButton}
-                                onPress={handleApplyCoupon}
-                                disabled={applyingCoupon}
-                            >
-                                {applyingCoupon ? (
-                                    <ActivityIndicator size="small" color="#FFFFFF" />
-                                ) : (
-                                    <Text style={styles.couponButtonText}>Apply</Text>
-                                )}
-                            </TouchableOpacity>
-                        </View>
-                    )}
-
-                    {cart.offer?.title && (
+                <CouponSection variant="cart" />
+                {cart.offer?.title && (
+                    <View style={[styles.couponCard, { marginTop: 8 }]}>
                         <View style={styles.offerAppliedRow}>
                             <Ionicons name="sparkles-outline" size={14} color={colors.success} />
                             <Text style={styles.offerAppliedText}>
                                 Offer applied automatically: {cart.offer.title}
                             </Text>
                         </View>
-                    )}
-
-                    {!cart.coupon?.code && !cart.offer?.title && (
-                        <Text style={styles.couponError}>
-                            Eligible offers are applied automatically at checkout.
-                        </Text>
-                    )}
-                </View>
+                    </View>
+                )}
 
                 {/* Summary */}
                 <View style={styles.summaryCard}>

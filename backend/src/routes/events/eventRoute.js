@@ -33,8 +33,8 @@ import {
   confirmEventPaymentByLink
 } from '../../controller/events/eventRegistration.controller.js';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
-import { requirePermission } from '../../middleware/requirePermission.js';
+import { optionalAuth } from '../../middleware/optionalAuth.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { requireResourceScope, requireAllPermissionScope } from '../../middleware/permissionScope.js';
 import { validateCreateEvent, validateUpdateEvent } from '../../middleware/validators.js';
 
@@ -51,28 +51,28 @@ const requireEventScope = requireResourceScope(
 
 // Create new event
 // POST /api/events/create
-router.post('/create', adminAuth, requirePermission('manage_events'), requireAllPermissionScope('manage_events'), validateCreateEvent, createEvent);
+router.post('/create', adminAuth, requireAdminOperation('events', 'create'), requireAllPermissionScope('manage_events'), validateCreateEvent, createEvent);
 
 // Get all events with filters
 // GET /api/events/all
 // Query params: status, category, isPaid, locationType, search, page, limit, sortBy, sortOrder
-router.get('/all', getAllEvents);
+router.get('/all', optionalAuth, getAllEvents);
 
 // Get upcoming events (convenience endpoint)
 // GET /api/events/upcoming
-router.get('/upcoming', getUpcomingEvents);
+router.get('/upcoming', optionalAuth, getUpcomingEvents);
 
 // Get past events (convenience endpoint)
 // GET /api/events/past
-router.get('/past', getPastEvents);
+router.get('/past', optionalAuth, getPastEvents);
 
 // Get event by slug (must be before /:id to avoid conflicts)
 // GET /api/events/slug/:slug
-router.get('/slug/:slug', getEventBySlug);
+router.get('/slug/:slug', optionalAuth, getEventBySlug);
 
 // Get a full event for the admin editor (must be before /:id)
 // GET /api/events/admin/:id
-router.get('/admin/:id', adminAuth, requirePermission('manage_events'), requireEventScope, getEventByIdAdmin);
+router.get('/admin/:id', adminAuth, requireAdminOperation('events', 'view'), requireEventScope, getEventByIdAdmin);
 
 // Get user's event registrations (must be before /:id)
 // GET /api/events/my-registrations
@@ -83,15 +83,15 @@ router.get('/my-registrations', protectedRoutes, getMyRegistrations);
 router.get('/:id/calendar.ics', downloadEventCalendar);
 
 // Get event by ID
-router.get('/:id', getEventById);
+router.get('/:id', optionalAuth, getEventById);
 
 // Update event
 // PUT /api/events/:id
-router.put('/:id', adminAuth, requirePermission('manage_events'), requireEventScope, validateUpdateEvent, updateEvent);
+router.put('/:id', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, validateUpdateEvent, updateEvent);
 
 // Delete event
 // DELETE /api/events/:id
-router.delete('/:id', adminAuth, requirePermission('manage_events'), requireEventScope, deleteEvent);
+router.delete('/:id', adminAuth, requireAdminOperation('events', 'delete'), requireEventScope, deleteEvent);
 
 // ========================================
 // Event Actions
@@ -99,23 +99,23 @@ router.delete('/:id', adminAuth, requirePermission('manage_events'), requireEven
 
 // Cancel event (soft delete - sets status to 'cancelled')
 // PATCH /api/events/:id/cancel
-router.patch('/:id/cancel', adminAuth, requirePermission('manage_events'), requireEventScope, cancelEvent);
+router.patch('/:id/cancel', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, cancelEvent);
 
 // Add images to event (for past events gallery)
 // POST /api/events/:id/images
-router.post('/:id/images', adminAuth, requirePermission('manage_events'), requireEventScope, addEventImages);
+router.post('/:id/images', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, addEventImages);
 
 // Add YouTube video to event (for recordings)
 // POST /api/events/:id/videos
-router.post('/:id/videos', adminAuth, requirePermission('manage_events'), requireEventScope, addEventVideo);
+router.post('/:id/videos', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, addEventVideo);
 
 // Delete single image from event (by url or _id)
 // DELETE /api/events/:id/images
-router.delete('/:id/images', adminAuth, requirePermission('manage_events'), requireEventScope, deleteEventImage);
+router.delete('/:id/images', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, deleteEventImage);
 
 // Delete single video from event (by url or _id)
 // DELETE /api/events/:id/videos
-router.delete('/:id/videos', adminAuth, requirePermission('manage_events'), requireEventScope, deleteEventVideo);
+router.delete('/:id/videos', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, deleteEventVideo);
 
 // ========================================
 // Event Registration Routes (Protected)
@@ -151,23 +151,23 @@ router.get('/:eventId/meeting-link', protectedRoutes, getMeetingLink);
 
 // Get all registrations for an event (admin only)
 // GET /api/events/:eventId/registrations
-router.get('/:eventId/registrations', adminAuth, requirePermission('manage_events'), requireEventScope, getEventRegistrations);
+router.get('/:eventId/registrations', adminAuth, requireAdminOperation('events', 'view'), requireEventScope, getEventRegistrations);
 
 // Check-in user at event (or mark no-show with { status: 'no-show' })
 // PATCH /api/events/:eventId/registrations/:registrationId/checkin
-router.patch('/:eventId/registrations/:registrationId/checkin', adminAuth, requirePermission('manage_events'), requireEventScope, checkInUser);
+router.patch('/:eventId/registrations/:registrationId/checkin', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, checkInUser);
 
 // Refund a paid registration (admin)
 // POST /api/events/:eventId/registrations/:registrationId/refund
-router.post('/:eventId/registrations/:registrationId/refund', adminAuth, requirePermission('manage_events'), requireEventScope, refundRegistrationAdmin);
+router.post('/:eventId/registrations/:registrationId/refund', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, refundRegistrationAdmin);
 
 // Cancel a registration (admin)
 // DELETE /api/events/:eventId/registrations/:registrationId
-router.delete('/:eventId/registrations/:registrationId', adminAuth, requirePermission('manage_events'), requireEventScope, cancelRegistrationAdmin);
+router.delete('/:eventId/registrations/:registrationId', adminAuth, requireAdminOperation('events', 'delete'), requireEventScope, cancelRegistrationAdmin);
 
 // Update payment status
 // PATCH /api/events/:eventId/registrations/:registrationId/payment
-router.patch('/:eventId/registrations/:registrationId/payment', adminAuth, requirePermission('manage_events'), requireEventScope, updatePaymentStatus);
+router.patch('/:eventId/registrations/:registrationId/payment', adminAuth, requireAdminOperation('events', 'edit'), requireEventScope, updatePaymentStatus);
 
 export default router;
 

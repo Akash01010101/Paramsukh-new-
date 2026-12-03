@@ -40,7 +40,10 @@ interface Event {
 export default function EventsPage() {
     const router = useRouter();
     const user = useAuthStore((state) => state.user);
-    const hasPermission = useAuthStore((state) => state.hasPermission);
+    const hasOperation = useAuthStore((state) => state.hasOperation);
+    const canCreate = hasOperation('events', 'create');
+    const canEdit = hasOperation('events', 'edit');
+    const canDelete = hasOperation('events', 'delete');
     const [events, setEvents] = useState<Event[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -52,11 +55,11 @@ export default function EventsPage() {
     const [cancelling, setCancelling] = useState<string | null>(null);
 
     useEffect(() => {
-        if (user && !hasPermission('manage_events')) {
+        if (user && !hasOperation('events', 'view')) {
             toast.error('You do not have permission to manage events');
             router.replace('/dashboard');
         }
-    }, [user, hasPermission, router]);
+    }, [user, hasOperation, router]);
 
     const fetchEvents = useCallback(async () => {
         setLoading(true);
@@ -198,13 +201,15 @@ export default function EventsPage() {
                     <h1 className="text-3xl font-bold text-secondary">Events Management</h1>
                     <p className="text-gray-900 mt-1">Manage all events and registrations</p>
                 </div>
-                <button
-                    onClick={handleCreate}
-                    className="flex items-center space-x-2 px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-lg transition duration-200 font-medium"
-                >
-                    <Plus className="w-5 h-5" />
-                    <span>Create Event</span>
-                </button>
+                {canCreate && (
+                    <button
+                        onClick={handleCreate}
+                        className="flex items-center space-x-2 px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-lg transition duration-200 font-medium"
+                    >
+                        <Plus className="w-5 h-5" />
+                        <span>Create Event</span>
+                    </button>
+                )}
             </div>
 
             {/* Filters & Search */}
@@ -352,14 +357,16 @@ export default function EventsPage() {
                                         <FolderOpen className="w-4 h-4" />
                                         Manage
                                     </button>
-                                    <button
-                                        onClick={() => handleEdit(event)}
-                                        className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition"
-                                        title="Edit event"
-                                    >
-                                        <Edit className="w-4 h-4" />
-                                    </button>
-                                    {event.status !== 'cancelled' && (
+                                    {canEdit && (
+                                        <button
+                                            onClick={() => handleEdit(event)}
+                                            className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition"
+                                            title="Edit event"
+                                        >
+                                            <Edit className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                    {canEdit && event.status !== 'cancelled' && (
                                         <button
                                             onClick={() => handleCancelEvent(event)}
                                             disabled={cancelling === event._id}
@@ -373,18 +380,20 @@ export default function EventsPage() {
                                             )}
                                         </button>
                                     )}
-                                    <button
-                                        onClick={() => handleDelete(event._id)}
-                                        disabled={deleting === event._id}
-                                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
-                                        title="Delete event"
-                                    >
-                                        {deleting === event._id ? (
-                                            <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
-                                        ) : (
-                                            <Trash2 className="w-4 h-4" />
-                                        )}
-                                    </button>
+                                    {canDelete && (
+                                        <button
+                                            onClick={() => handleDelete(event._id)}
+                                            disabled={deleting === event._id}
+                                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
+                                            title="Delete event"
+                                        >
+                                            {deleting === event._id ? (
+                                                <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                                            ) : (
+                                                <Trash2 className="w-4 h-4" />
+                                            )}
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         </div>

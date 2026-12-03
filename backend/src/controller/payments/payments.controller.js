@@ -1668,6 +1668,51 @@ export const handleWebhook = async (req, res) => {
           }
         }
 
+        if (pNotes.type === 'course' && pNotes.userId && pNotes.courseId) {
+          const course = await Course.findById(pNotes.courseId);
+          if (course && course.allowIndividualPurchase && Number(course.price) > 0) {
+            const expectedPaise = Math.round(Number(course.price) * 100);
+            const paidPaise = Number(payment?.amount || 0);
+            if (!isRazorpayTestMode && expectedPaise > 0 && paidPaise !== expectedPaise) {
+              console.error(`❌ Webhook amount mismatch for course ${pNotes.courseId}: expected ${expectedPaise}, got ${paidPaise}`);
+            } else {
+              const existingEnrollment = await Enrollment.findOne({ userId: pNotes.userId, courseId: course._id });
+              if (!existingEnrollment) {
+                await Enrollment.create({
+                  userId: pNotes.userId,
+                  courseId: course._id,
+                  accessSource: 'purchase',
+                  paymentId: payment.id,
+                  currentVideoId: course.videos?.length > 0 ? course.videos[0]._id : null,
+                });
+                course.enrollmentCount = (course.enrollmentCount || 0) + 1;
+                await course.save();
+              }
+              const cUser = await User.findById(pNotes.userId);
+              if (cUser) {
+                upsertUserPaymentEntry({
+                  user: cUser,
+                  orderId: payment.order_id || payment.id,
+                  paymentId: payment.id,
+                  amount: Number(payment.amount || expectedPaise) / 100,
+                  plan: `Course - ${course.title}`,
+                  metadata: { sourceController: 'payments.webhook.course', courseId: String(course._id) },
+                });
+                await cUser.save();
+              }
+              recordTransaction({
+                userId: pNotes.userId,
+                source: 'course',
+                sourceId: String(course._id),
+                amount: Number(payment.amount || expectedPaise) / 100,
+                provider: 'razorpay',
+                providerRef: payment.id,
+                metadata: { courseName: course.title, paymentId: payment.id, orderId: payment.order_id },
+              }).catch(() => {});
+            }
+          }
+        }
+
         if (pNotes.type === 'booking' && pNotes.bookingId) {
           // IDEMPOTENCY: payment ids are unique across bookings.
           const existingBookingWithPayment = await Booking.findOne({
@@ -2579,9 +2624,178 @@ export const getPaymentHistory = async (req, res) => {
   }
 };
 
+/**
+ * Create Razorpay payment link for standalone course purchase
+ * POST /api/payments/course-link
+ */
+export const createCoursePaymentLink = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { courseId, callbackUrl } = req.body;
+    if (!courseId) {
+      return res.status(400).json({ success: false, message: 'courseId is required' });
+    }
+
+    const course = await Course.findById(courseId);
+    if (!course || course.status !== 'published') {
+      return res.status(404).json({ success: false, message: 'Course not found' });
+    }
+    if (!course.allowIndividualPurchase || !(Number(course.price) > 0)) {
+      return res.status(400).json({ success: false, message: 'This course is not available for standalone purchase' });
+    }
+
+    const existing = await Enrollment.findOne({ userId, courseId: course._id }).lean();
+    if (existing) {
+      return res.status(400).json({ success: false, message: 'You already have access to this course' });
+    }
+
+    const user = await User.findById(userId).select('email phone displayName');
+    const customer = {
+      name: user?.displayName || 'Customer',
+      email: user?.email || undefined,
+      contact: normalizePhoneForRazorpay(user?.phone),
+    };
+
+    const amount = Number(course.price);
+    const link = await createRazorpayPaymentLink({
+      amount,
+      currency: course.currencyCode || 'INR',
+      description: `Course · ${course.title}`,
+      customer,
+      callbackUrl: callbackUrl || undefined,
+      notes: {
+        type: 'course',
+        courseId: String(course._id),
+        userId: String(userId),
+      },
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        url: link.short_url,
+        paymentLinkId: link.id,
+        expiresAt: link.expire_by ? new Date(link.expire_by * 1000) : null,
+        amount,
+      },
+    });
+  } catch (error) {
+    console.error('❌ Create course payment link error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to create course payment link' });
+  }
+};
+
+/**
+ * Confirm standalone course payment link and create Enrollment
+ * POST /api/payments/course-link/confirm
+ */
+export const confirmCoursePaymentLink = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { paymentLinkId, courseId } = req.body;
+    if (!paymentLinkId || !courseId) {
+      return res.status(400).json({ success: false, message: 'paymentLinkId and courseId are required' });
+    }
+
+    const link = await fetchPaymentLink(paymentLinkId);
+    const status = String(link?.status || '').toLowerCase();
+    const notes = link?.notes || {};
+    if (notes?.userId && String(notes.userId) !== String(userId)) {
+      return res.status(403).json({ success: false, message: 'Payment link does not belong to you' });
+    }
+    if (notes?.courseId && String(notes.courseId) !== String(courseId)) {
+      return res.status(400).json({ success: false, message: 'Payment link does not match this course' });
+    }
+    if (status !== 'paid' && status !== 'captured') {
+      return res.status(200).json({ success: false, data: { status: link?.status }, message: 'Payment not completed yet' });
+    }
+
+    const course = await Course.findById(courseId);
+    if (!course) {
+      return res.status(404).json({ success: false, message: 'Course not found' });
+    }
+
+    if (!isRazorpayTestMode) {
+      const expectedPaise = Math.round((Number(course.price) || 0) * 100);
+      const paidPaise = Number(link?.amount || link?.amount_paid || 0);
+      if (expectedPaise > 0 && paidPaise !== expectedPaise) {
+        return res.status(400).json({
+          success: false,
+          message: 'Payment amount does not match course price',
+        });
+      }
+    }
+
+    const paymentsRaw = link?.payments;
+    const firstPayment = Array.isArray(paymentsRaw) ? paymentsRaw[0] : paymentsRaw;
+    const paymentId = firstPayment?.payment_id || link?.payment_id || `pay_course_${Date.now()}`;
+    const amountRupees = Number(link?.amount || course.price * 100) / 100;
+
+    let enrollment = await Enrollment.findOne({ userId, courseId: course._id });
+    if (!enrollment) {
+      enrollment = await Enrollment.create({
+        userId,
+        courseId: course._id,
+        accessSource: 'purchase',
+        paymentId,
+        currentVideoId: course.videos?.length > 0 ? course.videos[0]._id : null,
+      });
+      course.enrollmentCount = (course.enrollmentCount || 0) + 1;
+      await course.save();
+    }
+
+    const user = await User.findById(userId);
+    if (user) {
+      const recorded = upsertUserPaymentEntry({
+        user,
+        orderId: paymentLinkId,
+        paymentId,
+        amount: amountRupees,
+        plan: `Course - ${course.title}`,
+        metadata: { sourceController: 'payments.confirmCoursePaymentLink', courseId: String(course._id) },
+      });
+      if (recorded) {
+        await user.save();
+      }
+    }
+
+    recordTransaction({
+      userId,
+      source: 'course',
+      sourceId: String(course._id),
+      amount: amountRupees,
+      provider: 'razorpay',
+      providerRef: paymentId,
+      metadata: { courseName: course.title, orderId: paymentLinkId, paymentId },
+    }).catch(() => {});
+
+    sendNotification(userId, {
+      type: 'course_enrolled',
+      title: '🎓 Course Unlocked!',
+      message: `You now have full lifetime access to "${course.title}".`,
+      icon: '🎓',
+      relatedId: course._id,
+      relatedType: 'course',
+      actionUrl: `/course-detail?id=${course._id}`,
+      priority: 'high',
+    }).catch(() => {});
+
+    return res.status(200).json({
+      success: true,
+      message: 'Course unlocked successfully',
+      data: { enrollment, status: 'enrolled' },
+    });
+  } catch (error) {
+    console.error('❌ Confirm course payment link error:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Failed to confirm course payment' });
+  }
+};
+
 export default {
   createMembershipOrder,
   createMembershipPaymentLink,
+  createCoursePaymentLink,
+  confirmCoursePaymentLink,
   createAdminMembershipPaymentLink,
   getAdminMembershipPaymentLinks,
   confirmMembershipPaymentLink,

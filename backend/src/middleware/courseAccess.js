@@ -13,7 +13,7 @@ export const requireCourseAccess = async (req, res, next) => {
       });
     }
 
-    const course = await Course.findById(courseId).select('title includedInPlans status');
+    const course = await Course.findById(courseId).select('title includedInPlans status allowIndividualPurchase price');
 
     if (!course) {
       return res.status(404).json({
@@ -47,6 +47,7 @@ export const requireCourseAccess = async (req, res, next) => {
         message: decision.message || 'You do not have access to this course',
         reason: decision.reason,
         upgradeRequired: Boolean(decision.upgradeRequired),
+        canPurchaseIndividually: Boolean(decision.canPurchaseIndividually),
         needsCourseSelection: Boolean(decision.needsCourseSelection),
         remainingCredits: decision.remainingCredits,
         membershipId: decision.membershipId,

@@ -311,8 +311,10 @@ export default function VideoPlayerScreen() {
   const videoUrl = params.videoUrl as string;
   const courseId = params.courseId as string;
   const videoId = params.videoId as string;
+  const isIntroParam = params.isIntro === '1';
+  const isFreePreview = params.isFree === '1' || params.isFree === 'true' || isIntroParam;
   // Block access if not enrolled (prevents deep-link bypass).
-  // Free preview videos are allowed through without enrollment.
+  // Free preview videos and course intro videos are allowed through without enrollment.
   const [accessChecked, setAccessChecked] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
   useEffect(() => {
@@ -323,6 +325,18 @@ export default function VideoPlayerScreen() {
     let cancelled = false;
     (async () => {
       try {
+        if (isIntroParam) {
+          if (!useCourseStore.getState().currentCourse?.introVideoUrl) {
+            await useCourseStore.getState().fetchCourseById(courseId);
+          }
+          const hasIntro = Boolean(useCourseStore.getState().currentCourse?.introVideoUrl);
+          if (!cancelled) {
+            setAccessDenied(!hasIntro);
+            setAccessChecked(true);
+          }
+          return;
+        }
+
         await useCourseStore.getState().fetchEnrollmentProgress(courseId);
         const progress = useCourseStore.getState().enrollmentProgress;
         if (progress) {
@@ -347,7 +361,7 @@ export default function VideoPlayerScreen() {
       }
     })();
     return () => { cancelled = true; };
-  }, [courseId, token, videoId]);
+  }, [courseId, token, videoId, isIntroParam]);
 
   // Find linked assignments
   const video = currentCourse?.videos?.find(v => v._id === videoId);
@@ -359,7 +373,7 @@ export default function VideoPlayerScreen() {
   const localDownload = getDownload(videoId);
   const effectiveVideoUrl = localDownload?.localUri || videoUrl;
   const isOfflinePlayback = !!localDownload?.localUri && effectiveVideoUrl === localDownload.localUri;
-  const canDownloadOffline = !!videoId && !!courseId && !!videoUrl && isDownloadableVideoUrl(videoUrl);
+  const canDownloadOffline = !isFreePreview && !!videoId && !!courseId && !!videoUrl && isDownloadableVideoUrl(videoUrl);
   const isPremiumMember = hasActiveMembership(user);
   const downloadProgress = progressByVideoId[videoId] || 0;
   const downloadInProgress = !!activeDownloads[videoId];
@@ -946,7 +960,7 @@ export default function VideoPlayerScreen() {
       )}
 
       {/* ── Mark complete ── */}
-      {token && courseId && videoId && (
+      {token && courseId && videoId && !isFreePreview && (
         <View style={styles.actionSection}>
           <TouchableOpacity
             onPress={handleMarkCompletePress}

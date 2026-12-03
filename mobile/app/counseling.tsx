@@ -170,6 +170,10 @@ export default function CounselingScreen() {
   const handleContinue = () => {
     if (selectedType) {
       const selected = counselingTypes.find(t => t.id === selectedType);
+      if (selected?.isLocked) {
+        router.push('/(home)/my-membership');
+        return;
+      }
       router.push({ pathname: '/book-counseling', params: { id: selected?.id } });
     }
   };
@@ -321,7 +325,13 @@ export default function CounselingScreen() {
                             )}
                           </View>
                           <View className="flex-row flex-wrap gap-2 mb-2">
-                            {type.isFree ? (
+                            {type.accessType === 'membership' ? (
+                              <View className={`px-2 py-1 rounded border ${type.isLocked ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                                <Text className={`text-[10px] font-bold tracking-wider ${type.isLocked ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                  {type.isLocked ? 'MEMBERSHIP REQUIRED' : 'INCLUDED IN PLAN'}
+                                </Text>
+                              </View>
+                            ) : type.isFree ? (
                               <View className="bg-green-50 px-2 py-1 rounded border border-green-100">
                                 <Text className="text-[10px] font-bold text-green-700 tracking-wider">FREE</Text>
                               </View>
@@ -385,9 +395,15 @@ export default function CounselingScreen() {
             onPress={handleContinue}
             activeOpacity={0.8}
             className="flex-row items-center justify-center gap-2 py-4 rounded-2xl shadow-sm"
-            style={{ backgroundColor: counselingTypes.find(t => t.id === selectedType)?.color || '#F1842D' }}
+            style={{
+              backgroundColor: counselingTypes.find(t => t.id === selectedType)?.isLocked
+                ? '#F59E0B'
+                : counselingTypes.find(t => t.id === selectedType)?.color || '#F1842D'
+            }}
           >
-            <Text className="text-base font-bold text-white">Continue to Booking</Text>
+            <Text className="text-base font-bold text-white">
+              {counselingTypes.find(t => t.id === selectedType)?.isLocked ? 'Upgrade Membership to Book' : 'Continue to Booking'}
+            </Text>
             <Ionicons name="arrow-forward" size={18} color={colors.surface} />
           </TouchableOpacity>
         </View>

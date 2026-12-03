@@ -36,8 +36,10 @@ const adminResponsePayload = (admin) => ({
     name: admin.name,
     email: admin.email,
     role: admin.role,
+    roleLabel: admin.roleLabel || '',
     permissions: admin.permissions || [],
     permissionScopes: admin.permissionScopes || {},
+    operationPermissions: admin.operationPermissions || {},
     isActive: admin.isActive,
 });
 
@@ -184,7 +186,7 @@ export const verifyGoogleAndIssueToken = async (req, res) => {
 // @route   POST /api/admin/users
 // @access  Private (Super Admin)
 export const createAdmin = async (req, res) => {
-    const { name, email, password, role, permissions, permissionScopes } = req.body;
+    const { name, email, password, role, roleLabel, permissions, permissionScopes, operationPermissions } = req.body;
 
     try {
         const adminExists = await Admin.findOne({ email });
@@ -198,8 +200,10 @@ export const createAdmin = async (req, res) => {
             name: name || email?.split('@')[0] || 'Admin',
             email,
             role: role || 'admin',
+            roleLabel: roleLabel || '',
             permissions: nextPermissions,
             permissionScopes: normalizePermissionScopes(permissionScopes, nextPermissions),
+            operationPermissions: operationPermissions && typeof operationPermissions === 'object' ? operationPermissions : {},
         };
         if (password && String(password).trim()) {
             createPayload.password = password;
@@ -237,7 +241,7 @@ export const getAllAdmins = async (req, res) => {
 // @route   PUT /api/admin/users/:id
 // @access  Private (Super Admin)
 export const updateAdmin = async (req, res) => {
-    const { name, email, role, permissions, isActive, permissionScopes } = req.body;
+    const { name, email, role, roleLabel, permissions, isActive, permissionScopes, operationPermissions } = req.body;
 
     try {
         const admin = await Admin.findById(req.params.id);
@@ -245,6 +249,7 @@ export const updateAdmin = async (req, res) => {
         if (admin) {
             admin.name = name || admin.name;
             admin.email = email || admin.email;
+            if (typeof roleLabel !== 'undefined') admin.roleLabel = roleLabel;
             if (role) {
                 if (admin.role === 'super_admin' && role !== 'super_admin') {
                     return res.status(403).json({ success: false, message: 'Cannot change super admin role' });
@@ -254,6 +259,10 @@ export const updateAdmin = async (req, res) => {
             if (permissions) admin.permissions = permissions;
             if (typeof permissionScopes !== 'undefined') {
                 admin.permissionScopes = normalizePermissionScopes(permissionScopes, admin.permissions || []);
+            }
+            if (operationPermissions && typeof operationPermissions === 'object') {
+                admin.operationPermissions = operationPermissions;
+                admin.markModified('operationPermissions');
             }
             if (typeof isActive !== 'undefined') admin.isActive = isActive;
 
