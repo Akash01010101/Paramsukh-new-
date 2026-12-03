@@ -2,14 +2,30 @@ import mongoose from 'mongoose';
 import Podcast from '../../models/podcast.model.js';
 import PodcastPurchase from '../../models/podcastPurchase.model.js';
 import PodcastFavorite from '../../models/podcastFavorite.model.js';
-import { UserMembership } from '../../models/userMembership.models.js';
-import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
+import { MembershipPlan } from '../../models/membershipPlan.models.js';
+import { getUserEntitlementContext, hasAnyRequiredMembership } from '../../services/entitlement.service.js';
+import { notifyNewPodcast } from '../../services/notificationAutomation.service.js';
 
 const stripMediaUrls = (podcastDoc) => {
     const podcast = podcastDoc.toObject ? podcastDoc.toObject() : { ...podcastDoc };
     delete podcast.videoUrl;
     delete podcast.youtubeUrl;
     return podcast;
+};
+
+const getEntitledPlanIdSet = async (userId) => {
+    const entitlement = await getUserEntitlementContext(userId);
+    const planIds = new Set((entitlement?.planIds || []).map(String));
+
+    // Legacy users may only have plan slugs on the user document.
+    if (planIds.size === 0 && entitlement?.planSlugs?.length) {
+        const plans = await MembershipPlan.find({
+            slug: { $in: entitlement.planSlugs },
+        }).select('_id').lean();
+        plans.forEach((plan) => planIds.add(String(plan._id)));
+    }
+
+    return { entitlement, planIds };
 };
 
 // Utility function to check if user can access podcast
@@ -28,12 +44,13 @@ export const canUserAccessPodcast = async (userId, podcastId) => {
             return { canAccess: false, reason: 'Authentication required' };
         }
 
-        // Check membership access
+        // Check membership access, including inherited plans and multiple memberships.
         if (podcast.accessType === 'membership') {
             const check = await hasAnyRequiredMembership(userId, podcast.requiredMemberships);
             if (!check.hasAccess) {
                 return { canAccess: false, reason: 'Membership plan does not include access' };
             }
+
             return { canAccess: true, reason: 'Membership access' };
         }
 
@@ -128,6 +145,10 @@ export const createPodcast = async (req, res) => {
 
         const podcast = await Podcast.create(podcastData);
 
+        notifyNewPodcast(podcast).catch((error) =>
+            console.error('Podcast notification failed:', error?.message)
+        );
+
         res.status(201).json({
             success: true,
             message: 'Podcast created successfully',
@@ -186,12 +207,8 @@ export const getUserAccessiblePodcasts = async (req, res) => {
             });
         }
 
-        // Get user's active membership
-        const userMembership = await UserMembership.findOne({
-            userId,
-            status: 'active',
-            endDate: { $gte: new Date() }
-        }).populate('planId');
+        // Get the user's full entitlement set, including inherited plans.
+        const { planIds } = await getEntitledPlanIdSet(userId);
 
         // Get user's purchased podcasts
         const userPurchases = await PodcastPurchase.find({ userId }).select('podcastId');
@@ -357,14 +374,19 @@ export const updatePodcast = async (req, res) => {
             return res.status(400).json({ success: false, message: 'YouTube URL is required' });
         }
 
-        if (normalizedAccessType === 'membership' && (!requiredMemberships || requiredMemberships.length === 0)) {
+        const effectiveRequiredMemberships = requiredMemberships !== undefined
+            ? requiredMemberships
+            : (podcast.requiredMemberships || []).map(String);
+        const effectivePrice = price !== undefined ? price : podcast.price;
+
+        if (normalizedAccessType === 'membership' && (!effectiveRequiredMemberships || effectiveRequiredMemberships.length === 0)) {
             return res.status(400).json({
                 success: false,
                 message: 'At least one membership plan must be selected',
             });
         }
 
-        if (normalizedAccessType === 'paid' && !price) {
+        if (normalizedAccessType === 'paid' && !effectivePrice) {
             return res.status(400).json({
                 success: false,
                 message: 'Price is required for paid access type',
@@ -598,6 +620,35 @@ export const checkFavoriteStatus = async (req, res) => {
     } catch (error) {
         console.error('Check Favorite Status Error:', error);
         res.status(500).json({ success: false, message: 'Failed to check favorite status', error: error.message });
+    }
+};
+
+// Admin: get podcast purchases and revenue
+export const getAdminPodcastPurchases = async (req, res) => {
+    try {
+        const purchases = await PodcastPurchase.find({})
+            .populate('userId', 'displayName email phone')
+            .populate('podcastId', 'title accessType price currencyCode thumbnailUrl')
+            .sort({ purchasedAt: -1 })
+            .lean();
+
+        const totalRevenue = purchases.reduce((sum, purchase) => (
+            sum + Number(purchase.amount || purchase.podcastId?.price || 0)
+        ), 0);
+
+        res.status(200).json({
+            success: true,
+            count: purchases.length,
+            totalRevenue,
+            data: { purchases },
+        });
+    } catch (error) {
+        console.error('Get Admin Podcast Purchases Error:', error);
+        res.status(500).json({
+            success: false,
+            message: 'Failed to retrieve podcast purchases',
+            error: error.message,
+        });
     }
 };
 

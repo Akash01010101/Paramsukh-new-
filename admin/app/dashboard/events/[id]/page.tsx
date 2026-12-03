@@ -5,10 +5,13 @@ import { useParams, useRouter } from 'next/navigation';
 import Image from 'next/image';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
-import { ArrowLeft, Image as ImageIcon, Video, Users } from 'lucide-react';
+import { ArrowLeft, Image as ImageIcon, Video, Users, Pencil, Link2, Ban } from 'lucide-react';
 import PhotosTab from './PhotosTab';
 import VideosTab from './VideosTab';
 import RegistrationsTab from './RegistrationsTab';
+import EventModal from '../EventModal';
+import { formatTime12h } from '@/lib/dateTime';
+import { useAuthStore } from '@/lib/store/authStore';
 
 interface Event {
     _id: string;
@@ -19,6 +22,7 @@ interface Event {
     eventTime: string;
     location: string;
     locationType: string;
+    onlineMeetingLink?: string | null;
     category: string;
     status: string;
     currentAttendees: number;
@@ -33,14 +37,25 @@ export default function EventDetailsPage() {
     const params = useParams();
     const router = useRouter();
     const eventId = params.id as string;
+    const user = useAuthStore((state) => state.user);
+    const hasPermission = useAuthStore((state) => state.hasPermission);
     
     const [event, setEvent] = useState<Event | null>(null);
     const [loading, setLoading] = useState(true);
     const [activeTab, setActiveTab] = useState<TabType>('photos');
+    const [isModalOpen, setIsModalOpen] = useState(false);
+    const [cancelling, setCancelling] = useState(false);
+
+    useEffect(() => {
+        if (user && !hasPermission('manage_events')) {
+            toast.error('You do not have permission to manage events');
+            router.replace('/dashboard');
+        }
+    }, [user, hasPermission, router]);
 
     const fetchEventDetails = useCallback(async () => {
         try {
-            const response = await apiClient.get(`/api/events/${eventId}`);
+            const response = await apiClient.get(`/api/events/admin/${eventId}`);
             setEvent(response.data.event);
         } catch (error) {
             toast.error('Failed to fetch event details');
@@ -58,6 +73,27 @@ export default function EventDetailsPage() {
 
     const refreshEvent = () => {
         fetchEventDetails();
+    };
+
+    const handleCancelEvent = async () => {
+        if (!event) return;
+        if (!confirm(`Cancel "${event.title}"? Paid registrations will be refunded automatically.`)) {
+            return;
+        }
+        setCancelling(true);
+        try {
+            const response = await apiClient.patch(`/api/events/${event._id}/cancel`);
+            const refundedCount = response.data?.refundedCount || 0;
+            const refundFailedCount = response.data?.refundFailedCount || 0;
+            toast.success(
+                `Event cancelled. ${refundedCount} refund(s) processed${refundFailedCount ? `, ${refundFailedCount} failed` : ''}.`
+            );
+            refreshEvent();
+        } catch (error: any) {
+            toast.error(error.response?.data?.message || 'Failed to cancel event');
+        } finally {
+            setCancelling(false);
+        }
     };
 
     if (loading) {
@@ -102,13 +138,38 @@ export default function EventDetailsPage() {
         <div className="p-6 max-w-7xl mx-auto">
             {/* Header */}
             <div className="mb-6">
-                <button
-                    onClick={() => router.push('/dashboard/events')}
-                    className="flex items-center text-gray-600 hover:text-gray-900 mb-4"
-                >
-                    <ArrowLeft className="w-5 h-5 mr-2" />
-                    Back to Events
-                </button>
+                <div className="flex items-center justify-between mb-4">
+                    <button
+                        onClick={() => router.push('/dashboard/events')}
+                        className="flex items-center text-gray-600 hover:text-gray-900"
+                    >
+                        <ArrowLeft className="w-5 h-5 mr-2" />
+                        Back to Events
+                    </button>
+                    <div className="flex items-center gap-2">
+                        {event.status !== 'cancelled' && (
+                            <button
+                                onClick={handleCancelEvent}
+                                disabled={cancelling}
+                                className="flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition-colors disabled:opacity-50"
+                            >
+                                {cancelling ? (
+                                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                ) : (
+                                    <Ban className="w-4 h-4" />
+                                )}
+                                Cancel Event
+                            </button>
+                        )}
+                        <button
+                            onClick={() => setIsModalOpen(true)}
+                            className="flex items-center gap-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition-colors"
+                        >
+                            <Pencil className="w-4 h-4" />
+                            Edit Event
+                        </button>
+                    </div>
+                </div>
 
                 <div className="bg-white rounded-lg shadow-sm p-6">
                     <div className="flex items-start gap-4">
@@ -138,11 +199,29 @@ export default function EventDetailsPage() {
                                     {event.locationType}
                                 </span>
                                 <span className="text-gray-500">
-                                    📅 {formatDate(event.eventDate)} at {event.eventTime}
+                                    📅 {formatDate(event.eventDate)} at {formatTime12h(event.eventTime)}
                                 </span>
                                 <span className="text-gray-500">
                                     📍 {event.location}
                                 </span>
+                                {event.locationType === 'online' && (
+                                    event.onlineMeetingLink ? (
+                                        <a
+                                            href={event.onlineMeetingLink}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="inline-flex items-center gap-1 text-blue-600 hover:underline"
+                                        >
+                                            <Link2 className="w-4 h-4" />
+                                            Meeting link
+                                        </a>
+                                    ) : (
+                                        <span className="inline-flex items-center gap-1 text-red-500">
+                                            <Link2 className="w-4 h-4" />
+                                            No meeting link set
+                                        </span>
+                                    )
+                                )}
                                 <span className="text-gray-500">
                                     🏷️ {event.category}
                                 </span>
@@ -196,10 +275,17 @@ export default function EventDetailsPage() {
                         <VideosTab eventId={eventId} videos={event.videos || []} onUpdate={refreshEvent} />
                     )}
                     {activeTab === 'registrations' && (
-                        <RegistrationsTab eventId={eventId} />
+                        <RegistrationsTab eventId={eventId} onUpdate={refreshEvent} />
                     )}
                 </div>
             </div>
+
+            <EventModal
+                isOpen={isModalOpen}
+                onClose={() => setIsModalOpen(false)}
+                event={event}
+                onSuccess={refreshEvent}
+            />
         </div>
     );
 }

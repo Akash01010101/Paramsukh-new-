@@ -1,4 +1,4 @@
-import express from 'express';
+﻿import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import dotenv from 'dotenv';
@@ -9,6 +9,8 @@ import { fileURLToPath } from 'url';
 import connectDatabase from './config/database.js';
 import apiRoutes from './routes/index.js';
 import coursesRoutes from './routes/courses/courseRoute.js';
+import liveSessionRoutes from './routes/courses/liveSessionRoute.js';
+import standaloneLiveSessionRoutes from './routes/liveSessions/liveSessionRoute.js';
 import eventsRoutes from './routes/events/eventRoute.js';
 import enrollmentRoutes from './routes/enrollment/enrollmentRoute.js';
 import userRoutes from './routes/user/userRoute.js';
@@ -28,12 +30,16 @@ import courseSelectionRoutes from './routes/membership/courseSelectionRoute.js';
 import uploadRoutes from './routes/upload/uploadRoute.js';
 import podcastRoutes from './routes/podcast/podcastRoute.js';
 import adminRoutes from './routes/admin/adminRoute.js';
+import certificationAdminRoutes from './routes/admin/certificationRoute.js';
 import chatRoutes from './routes/chat/chatRoute.js';
+import wellnessGoalRoutes from './routes/wellness/wellnessGoalRoute.js';
+import certificateRoutes from './routes/certificates/certificateRoute.js';
+import offerRoutes from './routes/offers/offerRoute.js';
+import adminOfferRoutes from './routes/offers/admin.offerRoute.js';
 import blogRoutes from './routes/blog/blogRoute.js';
 import configRoutes from './routes/config/configRoute.js';
 import adminCouponRoutes from './routes/coupons/admin.coupons.routes.js';
-import { getAvailableCoupons } from './controller/coupons/admin.coupons.controller.js';
-import { protectedRoutes } from './middleware/protectedRoutes.js';
+import userCouponRoutes from './routes/coupons/user.coupons.routes.js';
 
 import donationsRoutes from './routes/donations/donationsRoute.js';
 import supportRoutes from './routes/support/supportRoute.js';
@@ -44,6 +50,12 @@ import { handleDonationWebhook } from './controller/donations/donations.controll
 import { setupCounselingCrons } from './services/counselingCron.service.js';
 import { setupOrderCrons } from './services/orderCron.service.js';
 import { setupReferralCrons } from './services/referralCron.service.js';
+import { setupLiveSessionCrons } from './services/liveSessionReminder.service.js';
+import { setupEventReminderCrons } from './services/eventReminder.service.js';
+import { setupVivaReminderCrons } from './services/vivaReminder.service.js';
+import { setupEventCrons } from './services/eventCron.service.js';
+import { setupCouponCrons } from './services/couponCron.service.js';
+import { setupNotificationAutomationCrons } from './services/notificationAutomation.service.js';
 dotenv.config();
 
 const isProduction = process.env.NODE_ENV === 'production';
@@ -110,6 +122,7 @@ const corsOptions = {
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Admin-API-Key', 'Cache-Control', 'Pragma', 'Last-Event-ID', 'X-Requested-With', 'Accept', 'Origin', 'x-device-id', 'x-device-name', 'x-device-os', 'x-device-browser', 'x-revoke-device-id'],
+  exposedHeaders: ['Content-Disposition'],
 };
 
 app.use(helmet({
@@ -179,13 +192,20 @@ app.use('/uploads', express.static(path.join(__dirname, '..', 'public', 'uploads
 // Routes
 app.use('/api/auth', apiRoutes);
 app.use('/api/admin/coupons', adminCouponRoutes);
-app.get('/api/coupons/available', protectedRoutes, getAvailableCoupons);
+app.use('/api/coupons', userCouponRoutes);
+app.use('/api/admin/offers', adminOfferRoutes);
+app.use('/api/admin', certificationAdminRoutes);
 app.use('/api/admin', adminRoutes);
 app.use('/api/courses', coursesRoutes);
+app.use('/api/livesessions', liveSessionRoutes);
+app.use('/api/live-sessions', standaloneLiveSessionRoutes);
 app.use('/api/events', eventsRoutes);
 app.use('/api/enrollments', enrollmentRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/community', communityRoutes);
+app.use('/api/wellness-goals', wellnessGoalRoutes);
+app.use('/api/certificates', certificateRoutes);
+app.use('/api/offers', offerRoutes);
 app.use('/api/assessment', assessmentRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/counseling', counselingRoutes);
@@ -238,7 +258,7 @@ app.get('/metrics', (req, res) => {
 });
 app.get('/', (req, res) => {
   res.json({
-    message: '🚀 ParamSukh API v2.0',
+    message: 'ðŸš€ ParamSukh API v2.0',
     version: '2.0.0',
     endpoints: {
       auth: {
@@ -256,6 +276,14 @@ app.get('/', (req, res) => {
         videos: 'CRUD /api/courses/:courseId/videos',
         pdfs: 'CRUD /api/courses/:courseId/pdfs',
         liveSessions: 'CRUD /api/courses/:courseId/livesessions'
+      },
+      liveSessions: {
+        list: 'GET /api/live-sessions',
+        getById: 'GET /api/live-sessions/:id',
+        adminAll: 'GET /api/live-sessions/admin/all',
+        adminCreate: 'POST /api/live-sessions/admin',
+        adminUpdate: 'PATCH /api/live-sessions/admin/:id',
+        adminDelete: 'DELETE /api/live-sessions/admin/:id'
       },
       events: {
         create: 'POST /api/events/create',
@@ -277,14 +305,36 @@ app.get('/', (req, res) => {
         preferences: 'PUT /api/user/preferences',
         subscription: 'GET /api/user/subscription',
         membershipPurchase: 'POST /api/user/membership/purchase',
-        stats: 'GET /api/user/stats'
+        stats: 'GET /api/user/stats',
+        analytics: 'GET /api/user/analytics?range=7|30|90',
+        achievements: 'GET /api/user/achievements',
+        adminUserAnalytics: 'GET /api/user/:userId/analytics/admin',
+        adminUserActivity: 'GET /api/user/:userId/activity',
+        adminAttention: 'GET /api/user/analytics/admin/attention',
+        certificates: 'GET /api/user/profile/certificates',
+        wellnessGoals: 'CRUD /api/wellness-goals',
+        certificateView: 'GET /api/certificates/:certificateId/view'
       },
       community: {
         checkAccess: 'GET /api/community/check-access',
         myGroups: 'GET /api/community/my-groups',
-        groupPosts: 'GET /api/community/groups/:groupId/posts',
+        feed: 'GET /api/community/feed',
+        groupPosts: 'GET /api/community/groups/:groupId/posts?postType=discussion|question',
         createPost: 'POST /api/community/groups/:groupId/posts',
+        blockPost: 'PATCH /api/community/posts/:postId/block',
+        blockUserPosting: 'POST /api/community/admin/users/:userId/posting-block',
         likePost: 'POST /api/community/posts/:postId/like',
+        votePost: 'POST /api/community/posts/:postId/vote',
+        resolveQuestion: 'PATCH /api/community/posts/:postId/resolve',
+        acceptAnswer: 'PATCH /api/community/posts/:postId/accept-answer',
+        mentors: 'GET /api/community/mentors',
+        mentorProfile: 'GET /api/community/mentors/:userId',
+        mentorMe: 'GET /api/community/mentor/me',
+        mentorQuestions: 'GET /api/community/mentor/questions',
+        mentorGroups: 'POST /api/community/groups',
+        mentorGroupMembers: 'GET/POST /api/community/groups/:groupId/members',
+        mentorGroupCandidates: 'GET /api/community/groups/:groupId/member-candidates',
+        adminMentors: 'GET/POST/PATCH/DELETE /api/community/admin/mentors',
         deletePost: 'DELETE /api/community/posts/:postId',
         comments: 'GET/POST /api/community/posts/:postId/comments',
         likeComment: 'POST /api/community/comments/:commentId/like'
@@ -400,9 +450,27 @@ setupOrderCrons();
 // Setup referral system cron jobs (release held points / expire old points)
 setupReferralCrons();
 
+// Setup live-session registration reminders
+setupLiveSessionCrons();
+
+// Setup event registration reminders (24h + 1h before start)
+setupEventReminderCrons();
+
+// Setup viva reminders (24h + 1h before the scheduled slot)
+setupVivaReminderCrons();
+
+// Setup event cleanup (abandoned registrations) and status refresh
+setupEventCrons();
+
+// Setup personalized coupon notifications (notify assigned users at activation)
+setupCouponCrons();
+
+// Setup notification automation (daily motivation quotes)
+setupNotificationAutomationCrons();
+
 // GLOBAL ERROR HANDLER - Must be after all routes
 app.use((err, req, res, next) => {
-  console.error('❌ Global Error Handler:', err);
+  console.error('âŒ Global Error Handler:', err);
   console.error('Stack:', err.stack);
 
   // Mongoose validation error
@@ -449,19 +517,25 @@ app.use((err, req, res, next) => {
 
 // Handle unhandled promise rejections
 process.on('unhandledRejection', (err) => {
-  console.error('❌ Unhandled Promise Rejection:', err);
+  console.error('âŒ Unhandled Promise Rejection:', err);
   // Don't crash the server, just log it
 });
 
 // Handle uncaught exceptions
 process.on('uncaughtException', (err) => {
-  console.error('❌ Uncaught Exception:', err);
+  console.error('âŒ Uncaught Exception:', err);
   process.exit(1); // Exit gracefully
 });
 
 // Bind to all interfaces inside the container so Docker's virtual network can reach it.
 // The host firewall / Docker port mapping controls external access, not loopback.
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🚀 Server is running on http://0.0.0.0:${PORT}`);
-  console.log(`   → Health check: http://127.0.0.1:${PORT}/health`);
+const server = app.listen(PORT, '0.0.0.0', () => {
+  console.log(`ðŸš€ Server is running on http://0.0.0.0:${PORT}`);
+  console.log(`   â†’ Health check: http://127.0.0.1:${PORT}/health`);
 });
+
+// Large video uploads are received by the server, so Node's default 5-minute
+// requestTimeout would abort multi-GB bodies. Give the request body ample time.
+server.requestTimeout = 30 * 60 * 1000; // 30 minutes to receive the full body
+server.headersTimeout = 65 * 1000;
+server.keepAliveTimeout = 60 * 1000;

@@ -7,13 +7,15 @@ import {
   resolveMembershipPlanChargeAmount,
   resolveMembershipPlanInheritanceBySlug,
   normalizePlanSlug,
+  isPlanCoveredByUser,
 } from '../../services/membershipPlan.service.js';
 import { upsertActiveUserMembership } from '../../services/userMembership.service.js';
-import { getAutoEnrollCoursesForPlan } from '../../services/membershipAccess.service.js';
+import { getAutoEnrollCoursesForPlan, getInheritedCoursesForPlan } from '../../services/membershipAccess.service.js';
 import { handlePlanUpgrade } from '../../services/planUpgrade.service.js';
 import { verifyRazorpaySignature, fetchPaymentDetails } from '../../services/razorpayService.js';
 import { sendMembershipPurchaseEmail } from '../../services/emailService.js';
-import { sendOTP, verifyOTP } from '../../services/otpService.js';
+import { recordTransaction } from '../../services/transaction.service.js';
+import { sendOTP, verifyOTP, sendEmailOTP, verifyEmailOTP } from '../../services/otpService.js';
 
 /**
  * Get user profile
@@ -88,6 +90,40 @@ export const updateProfile = async (req, res) => {
       spiritualGrowthDetails
     } = req.body;
 
+    // Validate wellness/profile ranges before writing.
+    if (age !== undefined && age !== null && age !== '') {
+      const numericAge = Number(age);
+      if (!Number.isFinite(numericAge) || numericAge < 1 || numericAge > 120) {
+        return res.status(400).json({
+          success: false,
+          message: 'Age must be between 1 and 120'
+        });
+      }
+    }
+
+    const wellnessScores = { stressLevel, sleepQuality, energyLevel, moodRating };
+    for (const [field, value] of Object.entries(wellnessScores)) {
+      if (value !== undefined && value !== null && value !== '') {
+        const numericValue = Number(value);
+        if (!Number.isFinite(numericValue) || numericValue < 1 || numericValue > 10) {
+          return res.status(400).json({
+            success: false,
+            message: `${field} must be between 1 and 10`
+          });
+        }
+      }
+    }
+
+    if (physicalActivityLevel !== undefined && physicalActivityLevel !== null && physicalActivityLevel !== '') {
+      const allowedActivityLevels = new Set(['sedentary', 'light', 'moderate', 'active', 'very_active']);
+      if (!allowedActivityLevels.has(String(physicalActivityLevel).toLowerCase())) {
+        return res.status(400).json({
+          success: false,
+          message: 'Invalid physical activity level'
+        });
+      }
+    }
+
     // 1. Build update object for User (only include provided fields)
     const updateData = {};
 
@@ -158,6 +194,13 @@ export const updateProfile = async (req, res) => {
         hasAssessmentUpdates = true;
       }
     });
+
+    if (Object.keys(updateData).length === 0 && !hasAssessmentUpdates) {
+      return res.status(400).json({
+        success: false,
+        message: 'No valid fields to update'
+      });
+    }
 
     let assessment = null;
     if (hasAssessmentUpdates) {
@@ -376,37 +419,71 @@ export const getSubscription = async (req, res) => {
     }
 
     const normalizedStatus = user.subscriptionStatus === 'trial' ? 'inactive' : user.subscriptionStatus;
-
     const normalizedPlan = normalizePlanSlug(user.subscriptionPlan || 'free');
-    let effectivePlans = normalizedPlan ? [normalizedPlan] : [];
-    const selectedPlan = normalizedPlan;
 
-    let selectedPlanLabel = normalizedPlan;
-    if (normalizedPlan && normalizedPlan !== 'free') {
-      const selectedPlanConfig = await resolveMembershipPlanChargeAmount(normalizedPlan);
+    // A user can hold more than one active plan (e.g. Gold + Silver). Access must be
+    // the union of ALL active memberships — never just the last purchased plan — so
+    // buying a new plan must not lock courses from a previously held plan.
+    const activeMemberships = await UserMembership.find({
+      userId,
+      status: 'active',
+      $or: [
+        { endDate: { $gte: new Date() } },
+        { endDate: null },
+        { endDate: { $exists: false } },
+      ],
+    })
+      .populate('planId', 'slug title')
+      .sort({ endDate: -1 })
+      .lean();
+
+    const activePlanSlugs = activeMemberships
+      .map((m) => normalizePlanSlug(m?.planId?.slug || m?.planSnapshot?.slug || ''))
+      .filter((slug) => slug && slug !== 'free');
+
+    const effectiveSet = new Set();
+    if (normalizedPlan && normalizedPlan !== 'free') effectiveSet.add(normalizedPlan);
+    activePlanSlugs.forEach((slug) => effectiveSet.add(slug));
+
+    // Expand each effective plan through its inheritance chain.
+    for (const slug of Array.from(effectiveSet)) {
+      try {
+        const inheritance = await resolveMembershipPlanInheritanceBySlug(slug);
+        (inheritance.planSlugs || []).forEach((inherited) => effectiveSet.add(normalizePlanSlug(inherited)));
+      } catch {
+        // ignore inheritance resolution errors
+      }
+    }
+
+    const effectivePlans = Array.from(effectiveSet).filter(Boolean);
+
+    // "Current" plan stays the last purchased plan while it is still active,
+    // otherwise fall back to the most recent active membership.
+    const selectedPlan = effectiveSet.has(normalizedPlan)
+      ? normalizedPlan
+      : (activePlanSlugs[0] || normalizedPlan);
+
+    let selectedPlanLabel = selectedPlan;
+    if (selectedPlan && selectedPlan !== 'free') {
+      const selectedPlanConfig = await resolveMembershipPlanChargeAmount(selectedPlan);
       if (selectedPlanConfig?.isValid) {
-        selectedPlanLabel = selectedPlanConfig.displayTitle || normalizedPlan;
+        selectedPlanLabel = selectedPlanConfig.displayTitle || selectedPlan;
       }
     }
 
-    if (normalizedPlan && normalizedPlan !== 'free') {
-      const inheritance = await resolveMembershipPlanInheritanceBySlug(normalizedPlan);
-      if (inheritance.planSlugs.length > 0) {
-        effectivePlans = inheritance.planSlugs;
-      }
-    }
+    const hasProAccess = user.hasProAccess() || activePlanSlugs.length > 0;
 
     return res.status(200).json({
       success: true,
       subscription: {
-        plan: user.subscriptionPlan,
+        plan: selectedPlan,
         selectedPlan,
         selectedPlanLabel,
         status: normalizedStatus,
         trialEndsAt: null,
         isTrialActive: false,
         trialDaysLeft: 0,
-        hasProAccess: user.hasProAccess(),
+        hasProAccess,
         effectivePlans
       }
     });
@@ -588,6 +665,44 @@ export const deleteAccount = async (req, res) => {
     }
 
     await purgeUserAndAssociatedData(userId);
+    // Import models
+    const { Enrollment } = await import('../../models/enrollment.models.js');
+    const { EventRegistration } = await import('../../models/eventRegistration.models.js');
+    const { Course } = await import('../../models/course.models.js');
+
+    // Keep course counters accurate: bulk deletes do not fire the Enrollment hook.
+    const enrollments = await Enrollment.find({ userId })
+      .select('courseId isCompleted')
+      .lean();
+    const perCourse = new Map();
+    for (const enrollment of enrollments) {
+      const key = String(enrollment.courseId);
+      const current = perCourse.get(key) || { enrollment: 0, completed: 0 };
+      current.enrollment += 1;
+      if (enrollment.isCompleted) current.completed += 1;
+      perCourse.set(key, current);
+    }
+    for (const [courseId, counts] of perCourse.entries()) {
+      await Course.findByIdAndUpdate(courseId, [
+        {
+          $set: {
+            enrollmentCount: {
+              $max: [0, { $subtract: [{ $ifNull: ['$enrollmentCount', 0] }, counts.enrollment] }],
+            },
+            completionCount: {
+              $max: [0, { $subtract: [{ $ifNull: ['$completionCount', 0] }, counts.completed] }],
+            },
+          },
+        },
+      ]);
+    }
+
+    // Delete user's data
+    await Promise.all([
+      Enrollment.deleteMany({ userId }),
+      EventRegistration.deleteMany({ userId }),
+      User.findByIdAndDelete(userId)
+    ]);
 
     console.log(`🗑️ Account deleted: ${userId}`);
 
@@ -785,6 +900,16 @@ export const purchaseMembership = async (req, res) => {
       });
     }
 
+    const planCoverage = await isPlanCoveredByUser(userId, planConfig.slug);
+    if (planCoverage.covered) {
+      return res.status(409).json({
+        success: false,
+        code: 'PLAN_ALREADY_INCLUDED',
+        coveredBy: planCoverage.coveredBy,
+        message: 'This plan is already included in your current membership.'
+      });
+    }
+
     // Verify Razorpay signature and payment details
     const isValid = verifyRazorpaySignature(razorpayOrderId, razorpayPaymentId, razorpaySignature);
     if (!isValid) {
@@ -832,8 +957,10 @@ export const purchaseMembership = async (req, res) => {
     const courseSelectionEnabled = planConfig?.plan?.access?.courseSelection?.enabled || false;
     const maxSelectableCourses = planConfig?.plan?.access?.courseSelection?.maxSelectableCourses || 0;
 
+    // Cap only limits the purchased plan's own courses; the lower-hierarchy
+    // courses are granted in full regardless of their own selection limits.
     const courses = courseSelectionEnabled
-      ? []
+      ? await getInheritedCoursesForPlan(finalPlan)
       : await getAutoEnrollCoursesForPlan(finalPlan);
 
     if (courses.length === 0) {
@@ -851,6 +978,21 @@ export const purchaseMembership = async (req, res) => {
       const validityDays = Number(planConfig.validityDays || planConfig.plan?.validityDays || 365);
       user.subscriptionEndDate = new Date(Date.now() + validityDays * 24 * 60 * 60 * 1000);
     }
+
+    const paidAmount = Number(paymentDetails.amount) / 100;
+    user.payments = user.payments || [];
+    user.payments.push({
+      orderId: razorpayOrderId,
+      paymentId: razorpayPaymentId,
+      amount: paidAmount,
+      plan: finalPlan,
+      status: 'completed',
+      date: new Date(),
+      metadata: {
+        sourceController: 'profile.purchaseMembership',
+        provider: 'razorpay',
+      },
+    });
     await user.save();
 
     await upsertActiveUserMembership({
@@ -860,6 +1002,13 @@ export const purchaseMembership = async (req, res) => {
       startDate: user.subscriptionStartDate,
       endDate: user.subscriptionEndDate,
       source: 'purchase',
+      payment: {
+        provider: 'razorpay',
+        orderId: razorpayOrderId,
+        paymentId: razorpayPaymentId,
+        amount: paidAmount,
+        currency: 'INR',
+      },
       metadata: {
         sourceController: 'profile.purchaseMembership',
         razorpayPaymentId,
@@ -867,7 +1016,19 @@ export const purchaseMembership = async (req, res) => {
       },
     });
 
-    // Auto-enroll in courses (skip if already enrolled) — only for legacy plans without course selection
+    recordTransaction({
+      userId,
+      userName: user.displayName,
+      source: 'membership',
+      sourceId: razorpayOrderId,
+      amount: paidAmount,
+      provider: 'razorpay',
+      providerRef: razorpayPaymentId,
+      metadata: { planName: finalPlan, orderId: razorpayOrderId, paymentId: razorpayPaymentId },
+    }).catch((error) => console.error('Membership transaction recording failed:', error.message));
+
+    // Auto-enroll in courses: all closure courses for entitlement plans, or the
+    // inherited (lower-tier) courses for capped plans (the user picks the rest).
     let enrollments = [];
     let enrolledCount = 0;
     if (courses.length > 0) {
@@ -941,6 +1102,162 @@ export const purchaseMembership = async (req, res) => {
       success: false,
       message: "Internal server error",
       error: error.message
+    });
+  }
+};
+
+/**
+ * Request OTP to change email or phone
+ * POST /api/user/profile/request-contact-change
+ */
+export const requestContactChange = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { field, value } = req.body;
+
+    if (!field || !['email', 'phone'].includes(field)) {
+      return res.status(400).json({
+        success: false,
+        message: "field must be 'email' or 'phone'"
+      });
+    }
+
+    if (!value || typeof value !== 'string' || !value.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: `New ${field} is required`
+      });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    if (field === 'email') {
+      const normalizedEmail = value.toLowerCase().trim();
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(normalizedEmail)) {
+        return res.status(400).json({ success: false, message: 'Invalid email address' });
+      }
+      if (user.email === normalizedEmail) {
+        return res.status(400).json({ success: false, message: 'This is already your email' });
+      }
+      const existing = await User.findOne({ email: normalizedEmail, _id: { $ne: userId } });
+      if (existing) {
+        return res.status(400).json({ success: false, message: 'This email is already in use by another account' });
+      }
+      await sendEmailOTP(normalizedEmail);
+    } else if (field === 'phone') {
+      const cleanPhone = value.replace(/^\+91/, '').replace(/\D/g, '');
+      if (cleanPhone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Phone number must be 10 digits' });
+      }
+      const fullPhone = `+91${cleanPhone}`;
+      if (user.phone === fullPhone) {
+        return res.status(400).json({ success: false, message: 'This is already your phone number' });
+      }
+      const existing = await User.findOne({ phone: fullPhone, _id: { $ne: userId } });
+      if (existing) {
+        return res.status(400).json({ success: false, message: 'This phone number is already in use by another account' });
+      }
+      await sendOTP(cleanPhone);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `Verification OTP sent to your ${field === 'email' ? 'email' : 'phone'}`
+    });
+  } catch (error) {
+    console.error('❌ requestContactChange error:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to send OTP'
+    });
+  }
+};
+
+/**
+ * Verify OTP and update email or phone
+ * POST /api/user/profile/verify-contact-change
+ */
+export const verifyContactChange = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { field, value, otp } = req.body;
+
+    if (!field || !['email', 'phone'].includes(field)) {
+      return res.status(400).json({
+        success: false,
+        message: "field must be 'email' or 'phone'"
+      });
+    }
+
+    if (!value || typeof value !== 'string' || !value.trim()) {
+      return res.status(400).json({ success: false, message: `New ${field} is required` });
+    }
+
+    if (!otp || typeof otp !== 'string' || otp.trim().length !== 6) {
+      return res.status(400).json({ success: false, message: '6-digit OTP is required' });
+    }
+
+    const user = await User.findById(userId);
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found' });
+    }
+
+    let updatedUser;
+
+    if (field === 'email') {
+      const normalizedEmail = value.toLowerCase().trim();
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      if (!emailRegex.test(normalizedEmail)) {
+        return res.status(400).json({ success: false, message: 'Invalid email address' });
+      }
+      const existing = await User.findOne({ email: normalizedEmail, _id: { $ne: userId } });
+      if (existing) {
+        return res.status(400).json({ success: false, message: 'This email is already in use' });
+      }
+      const verification = await verifyEmailOTP(normalizedEmail, otp.trim());
+      if (!verification.success) {
+        return res.status(400).json({ success: false, message: verification.message });
+      }
+      updatedUser = await User.findByIdAndUpdate(
+        userId,
+        { email: normalizedEmail },
+        { new: true, runValidators: true }
+      ).select('-__v');
+    } else if (field === 'phone') {
+      const cleanPhone = value.replace(/^\+91/, '').replace(/\D/g, '');
+      if (cleanPhone.length !== 10) {
+        return res.status(400).json({ success: false, message: 'Phone number must be 10 digits' });
+      }
+      const fullPhone = `+91${cleanPhone}`;
+      const existing = await User.findOne({ phone: fullPhone, _id: { $ne: userId } });
+      if (existing) {
+        return res.status(400).json({ success: false, message: 'This phone number is already in use' });
+      }
+      const verification = await verifyOTP(cleanPhone, otp.trim());
+      if (!verification.success) {
+        return res.status(400).json({ success: false, message: verification.message });
+      }
+      updatedUser = await User.findByIdAndUpdate(
+        userId,
+        { phone: fullPhone },
+        { new: true, runValidators: true }
+      ).select('-__v');
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `${field === 'email' ? 'Email' : 'Phone'} updated successfully`,
+      user: updatedUser
+    });
+  } catch (error) {
+    console.error('❌ verifyContactChange error:', error);
+    return res.status(500).json({
+      success: false,
+      message: error.message || 'Failed to update contact'
     });
   }
 };

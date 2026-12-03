@@ -1,14 +1,16 @@
 import express from 'express';
-import crypto from 'crypto';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { adminAuth, getAdminFromRequest, isValidAdminApiKey } from '../../middleware/adminAuth.js';
+import { requirePermission } from '../../middleware/requirePermission.js';
 import { uploadLimiter } from '../../middleware/rateLimiter.js';
 import {
   uploadSingleImage as uploadSingleImageMiddleware,
   uploadMultipleImages as uploadMultipleImagesMiddleware,
   uploadSingleVideo,
+  uploadSingleAudio,
   uploadSinglePdf,
   uploadProfilePhoto as uploadProfilePhotoMiddleware,
+  uploadCertificateTemplateBackground,
   handleMulterError
 } from '../../middleware/uploadMiddleware.js';
 import {
@@ -16,26 +18,29 @@ import {
   uploadImages,
   uploadProfilePhoto,
   uploadVideoFile,
+  uploadAudioFile,
+  getVideoPresignedUrl,
   uploadPdfFile,
   uploadProductImages,
   uploadCourseMedia,
+  uploadCertificateTemplate,
   deleteUploadedFile,
   getUploadStatus
 } from '../../controller/upload/upload.controller.js';
 
 const router = express.Router();
 
-// Helper middleware to allow either Admin API Key or User Token
+// Helper middleware to allow either an Admin (JWT/API key) or a User token
 const adminOrUserAuth = async (req, res, next) => {
-  const apiKey = req.headers['x-admin-api-key'];
-  const adminApiKey = process.env.ADMIN_API_KEY;
+  const admin = await getAdminFromRequest(req);
+  if (admin) {
+    req.admin = admin;
+    return next();
+  }
 
-  if (apiKey && adminApiKey) {
-    const keyBuffer = Buffer.from(String(apiKey));
-    const expectedBuffer = Buffer.from(adminApiKey);
-    if (keyBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(keyBuffer, expectedBuffer)) {
-      return next();
-    }
+  if (isValidAdminApiKey(req)) {
+    req.isAdminApiKey = true;
+    return next();
   }
 
   return protectedRoutes(req, res, next);
@@ -101,6 +106,7 @@ router.post('/product-images',
 // @query type: thumbnail or banner
 router.post('/course-media',
   adminAuth,
+  requirePermission('manage_courses'),
   uploadSingleImageMiddleware,
   handleMulterError,
   uploadCourseMedia
@@ -110,25 +116,53 @@ router.post('/course-media',
 // Video Upload Routes (Protected or Admin)
 // ========================================
 
+// Create a presigned URL for direct-to-R2 upload (avoids proxying large files)
+// POST /api/upload/video/presign
+// @body filename, contentType
+// @query folder: optional folder name
+router.post('/video/presign',
+  adminAuth,
+  requirePermission('manage_courses'),
+  getVideoPresignedUrl
+);
+
 // Upload video
 // POST /api/upload/video
 // @multipart file: video
 // @query folder: optional folder name
 router.post('/video',
-  adminOrUserAuth,
+  adminAuth,
+  requirePermission('manage_courses'),
   uploadSingleVideo,
   handleMulterError,
   uploadVideoFile
 );
 
+// Upload audio (course lessons / podcasts)
+router.post('/audio',
+  adminAuth,
+  requirePermission('manage_courses', 'manage_content'),
+  uploadSingleAudio,
+  handleMulterError,
+  uploadAudioFile
+);
+
 // Upload PDF (for course materials)
-// POST /api/upload/pdf
-// @multipart file: PDF file (max 50MB)
 router.post('/pdf',
-  adminOrUserAuth,
+  adminAuth,
+  requirePermission('manage_courses'),
   uploadSinglePdf,
   handleMulterError,
   uploadPdfFile
+);
+
+// Upload a certificate background image or PDF
+router.post('/certificate-template',
+  adminAuth,
+  requirePermission('manage_users'),
+  uploadCertificateTemplateBackground,
+  handleMulterError,
+  uploadCertificateTemplate
 );
 
 // ========================================
@@ -140,7 +174,7 @@ router.post('/pdf',
 // @body publicId: Cloudinary public ID
 // @body resourceType: image or video
 router.delete('/delete',
-  adminOrUserAuth,
+  adminAuth,
   deleteUploadedFile
 );
 

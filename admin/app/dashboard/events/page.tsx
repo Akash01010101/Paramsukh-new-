@@ -5,8 +5,9 @@ import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
-import { Search, Plus, Edit, Trash2, Calendar as CalendarIcon, MapPin, Users, DollarSign, FolderOpen } from 'lucide-react';
+import { Search, Plus, Edit, Trash2, Calendar as CalendarIcon, MapPin, Users, DollarSign, FolderOpen, Ban } from 'lucide-react';
 import EventModal from './EventModal';
+import { formatTime12h } from '@/lib/dateTime';
 import { useAuthStore } from '@/lib/store/authStore';
 
 interface Event {
@@ -21,7 +22,7 @@ interface Event {
     startTime: string;
     endTime?: string;
     location: string;
-    locationType: 'physical' | 'online' | 'hybrid';
+    locationType: 'physical' | 'online';
     category: string;
     tags: string[];
     isPaid: boolean;
@@ -38,7 +39,8 @@ interface Event {
 
 export default function EventsPage() {
     const router = useRouter();
-    const hasOperation = useAuthStore((s) => s.hasOperation);
+    const user = useAuthStore((state) => state.user);
+    const hasOperation = useAuthStore((state) => state.hasOperation);
     const canCreate = hasOperation('events', 'create');
     const canEdit = hasOperation('events', 'edit');
     const canDelete = hasOperation('events', 'delete');
@@ -50,15 +52,35 @@ export default function EventsPage() {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [selectedEvent, setSelectedEvent] = useState<Event | null>(null);
     const [deleting, setDeleting] = useState<string | null>(null);
+    const [cancelling, setCancelling] = useState<string | null>(null);
+
+    useEffect(() => {
+        if (user && !hasOperation('events', 'view')) {
+            toast.error('You do not have permission to manage events');
+            router.replace('/dashboard');
+        }
+    }, [user, hasOperation, router]);
 
     const fetchEvents = useCallback(async () => {
+        setLoading(true);
         try {
-            const params: any = {};
+            const params: any = { includeCancelled: 'true', limit: 100 };
             if (filterStatus !== 'all') params.status = filterStatus;
             if (filterCategory !== 'all') params.category = filterCategory;
-            
-            const response = await apiClient.get('/api/events/all', { params });
-            setEvents(response.data.events || []);
+
+            // Fetch every page so client-side search covers all events.
+            const collected: Event[] = [];
+            let page = 1;
+            let hasNextPage = true;
+            while (hasNextPage && page <= 20) {
+                const response = await apiClient.get('/api/events/all', {
+                    params: { ...params, page }
+                });
+                collected.push(...(response.data.events || []));
+                hasNextPage = Boolean(response.data.pagination?.hasNextPage);
+                page += 1;
+            }
+            setEvents(collected);
         } catch (error: any) {
             // Only show error for server errors, not for empty data
             if (error.response?.status !== 404) {
@@ -82,9 +104,37 @@ export default function EventsPage() {
         setIsModalOpen(true);
     };
 
-    const handleEdit = (event: Event) => {
-        setSelectedEvent(event);
+    const handleEdit = async (event: Event) => {
+        try {
+            // Load the complete event (including the meeting link) so the edit
+            // form cannot overwrite fields missing from the list payload.
+            const response = await apiClient.get(`/api/events/admin/${event._id}`);
+            setSelectedEvent(response.data.event);
+        } catch (error: any) {
+            toast.error(error.response?.data?.message || 'Failed to load event');
+            return;
+        }
         setIsModalOpen(true);
+    };
+
+    const handleCancelEvent = async (event: Event) => {
+        if (!confirm(`Cancel "${event.title}"? Paid registrations will be refunded automatically.`)) {
+            return;
+        }
+        setCancelling(event._id);
+        try {
+            const response = await apiClient.patch(`/api/events/${event._id}/cancel`);
+            const refundedCount = response.data?.refundedCount || 0;
+            const refundFailedCount = response.data?.refundFailedCount || 0;
+            toast.success(
+                `Event cancelled. ${refundedCount} refund(s) processed${refundFailedCount ? `, ${refundFailedCount} failed` : ''}.`
+            );
+            fetchEvents();
+        } catch (error: any) {
+            toast.error(error.response?.data?.message || 'Failed to cancel event');
+        } finally {
+            setCancelling(null);
+        }
     };
 
     const handleDelete = async (eventId: string) => {
@@ -117,7 +167,6 @@ export default function EventsPage() {
         switch (type) {
             case 'physical': return 'bg-purple-100 text-purple-800';
             case 'online': return 'bg-cyan-100 text-cyan-800';
-            case 'hybrid': return 'bg-orange-100 text-orange-800';
             default: return 'bg-gray-100 text-gray-800';
         }
     };
@@ -265,7 +314,7 @@ export default function EventsPage() {
                                 <div className="space-y-2 text-sm">
                                     <div className="flex items-center space-x-2 text-gray-900">
                                         <CalendarIcon className="w-4 h-4" />
-                                        <span>{formatDate(event.eventDate)} at {event.eventTime}</span>
+                                        <span>{formatDate(event.eventDate)} at {formatTime12h(event.eventTime)}</span>
                                     </div>
                                     <div className="flex items-center space-x-2 text-gray-900">
                                         <MapPin className="w-4 h-4" />
@@ -315,6 +364,20 @@ export default function EventsPage() {
                                             title="Edit event"
                                         >
                                             <Edit className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                    {canEdit && event.status !== 'cancelled' && (
+                                        <button
+                                            onClick={() => handleCancelEvent(event)}
+                                            disabled={cancelling === event._id}
+                                            className="p-2 text-orange-600 hover:bg-orange-50 rounded-lg transition disabled:opacity-50"
+                                            title="Cancel event and refund paid registrations"
+                                        >
+                                            {cancelling === event._id ? (
+                                                <div className="w-4 h-4 border-2 border-orange-600 border-t-transparent rounded-full animate-spin" />
+                                            ) : (
+                                                <Ban className="w-4 h-4" />
+                                            )}
                                         </button>
                                     )}
                                     {canDelete && (

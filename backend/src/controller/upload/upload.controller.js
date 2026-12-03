@@ -1,12 +1,56 @@
-import { 
-  uploadImage, 
+import {
+  uploadImage,
   uploadMultipleImages,
   uploadRawFile,
   deleteFile,
-  isTestMode 
+  isTestMode
 } from '../../services/cloudinaryService.js';
-import { uploadVideo, deleteVideo, extractKeyFromUrl } from '../../services/r2Service.js';
+import { PDFDocument } from 'pdf-lib';
+import { uploadVideo, deleteVideo, extractKeyFromUrl, getPresignedUploadUrl } from '../../services/r2Service.js';
+import crypto from 'node:crypto';
 import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const LOCAL_UPLOAD_ROOT = path.join(__dirname, '..', '..', '..', 'public', 'uploads');
+const LOCAL_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp']);
+
+const sanitizeUploadFolder = (folder) => {
+  const parts = String(folder || 'general')
+    .split('/')
+    .map((part) => part.replace(/[^a-zA-Z0-9_-]/g, ''))
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join('/') : 'general';
+};
+
+const saveLocalImage = async (file, folder) => {
+  const safeFolder = sanitizeUploadFolder(folder);
+  const originalExtension = path.extname(file.originalname || '').toLowerCase();
+  const extension = LOCAL_IMAGE_EXTENSIONS.has(originalExtension) ? originalExtension : '.jpg';
+  const filename = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}${extension}`;
+  const directory = path.join(LOCAL_UPLOAD_ROOT, safeFolder);
+
+  await fs.mkdir(directory, { recursive: true });
+  await fs.writeFile(path.join(directory, filename), file.buffer);
+
+  return {
+    success: true,
+    url: `/uploads/${safeFolder}/${filename}`,
+    publicId: `local:${safeFolder}/${filename}`,
+    bytes: file.size,
+    storage: 'local',
+    testMode: false,
+  };
+};
+
+const ALLOWED_VIDEO_MIME = [
+  'video/mp4',
+  'video/mpeg',
+  'video/quicktime',
+  'video/x-msvideo',
+  'video/webm',
+];
 
 /**
  * Upload single image
@@ -25,14 +69,17 @@ export const uploadSingleImage = async (req, res) => {
 
     const folder = req.query.folder || 'general';
     const filename = req.file.originalname;
+    const useLocalStorage = String(req.query.storage || '').toLowerCase() === 'local';
 
-    const result = await uploadImage(req.file.buffer, folder, filename);
+    const result = useLocalStorage
+      ? await saveLocalImage(req.file, folder)
+      : await uploadImage(req.file.buffer, folder, filename);
 
-    console.log(`✅ Image uploaded: ${result.url}`);
+    console.log(`Image uploaded (${result.storage || 'cloudinary'}): ${result.url}`);
 
     return res.status(200).json({
       success: true,
-      message: 'Image uploaded successfully',
+      message: useLocalStorage ? 'Image saved locally' : 'Image uploaded successfully',
       data: {
         url: result.url,
         publicId: result.publicId,
@@ -40,6 +87,7 @@ export const uploadSingleImage = async (req, res) => {
         height: result.height,
         size: result.bytes,
         format: result.format,
+        storage: result.storage || 'cloudinary',
         testMode: result.testMode || false
       }
     });
@@ -195,6 +243,59 @@ export const uploadVideoFile = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: 'Failed to upload video',
+      error: error.message
+    });
+  } finally {
+    if (tmpPath) {
+      try { await fs.unlink(tmpPath); } catch {}
+    }
+  }
+};
+
+/**
+ * Upload audio file (R2)
+ * POST /api/upload/audio
+ * @multipart file: audio file
+ * @query folder: optional folder name
+ */
+export const uploadAudioFile = async (req, res) => {
+  const tmpPath = req.file?.path;
+  try {
+    if (!req.file) {
+      return res.status(400).json({
+        success: false,
+        message: 'No audio uploaded'
+      });
+    }
+
+    const folder = req.query.folder || 'podcasts/audio';
+    const filename = req.file.originalname;
+    const result = await uploadVideo(tmpPath || req.file.buffer, folder, filename);
+    const url = result?.url;
+
+    if (!url) {
+      return res.status(500).json({
+        success: false,
+        message: 'Audio upload did not return a URL',
+        error: 'No URL in upload result'
+      });
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Audio uploaded successfully',
+      data: {
+        url,
+        key: result.key,
+        size: result.bytes,
+        testMode: result.testMode || false
+      }
+    });
+  } catch (error) {
+    console.error('❌ Upload audio error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to upload audio',
       error: error.message
     });
   } finally {
@@ -402,13 +503,142 @@ export const getUploadStatus = async (req, res) => {
   }
 };
 
+/**
+ * Create a presigned R2 PUT URL so the client uploads the video directly to R2.
+ * POST /api/upload/video/presign
+ * @body filename, contentType
+ * @query folder: optional folder name
+ */
+export const getVideoPresignedUrl = async (req, res) => {
+  try {
+    const { filename, contentType } = req.body || {};
+
+    if (!filename || typeof filename !== 'string') {
+      return res.status(400).json({ success: false, message: 'filename is required' });
+    }
+
+    const ct = String(contentType || '').trim();
+    if (ct && !ALLOWED_VIDEO_MIME.includes(ct)) {
+      return res.status(400).json({ success: false, message: 'Unsupported video type' });
+    }
+
+    const folder = String(req.query.folder || 'videos');
+    const allowedFolders = new Set(['videos', 'course-videos', 'courses', 'events', 'event-media']);
+    if (!allowedFolders.has(folder)) {
+      return res.status(400).json({ success: false, message: 'Invalid upload folder' });
+    }
+
+    const result = await getPresignedUploadUrl({
+      filename,
+      contentType: ct || undefined,
+      folder,
+    });
+
+    return res.status(200).json({ success: true, data: result });
+  } catch (error) {
+    if (error.code === 'R2_NOT_CONFIGURED') {
+      return res.status(503).json({
+        success: false,
+        code: 'R2_NOT_CONFIGURED',
+        message: 'Direct upload is not available',
+      });
+    }
+    console.error('❌ Presign video error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to create upload URL',
+      error: error.message,
+    });
+  }
+};
+
+/**
+ * Upload a certificate background (PNG/JPG/PDF).
+ * POST /api/upload/certificate-template
+ */
+export const uploadCertificateTemplate = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: 'No file uploaded' });
+    }
+
+    const isPdf = req.file.mimetype === 'application/pdf';
+    const folder = 'certificates/templates';
+    let pageWidth = 842;
+    let pageHeight = 595;
+    let pageCount = 1;
+    let upload;
+
+    if (isPdf) {
+      let source;
+      try {
+        source = await PDFDocument.load(req.file.buffer);
+      } catch {
+        return res.status(400).json({
+          success: false,
+          message: 'This PDF could not be read. Upload an unlocked PDF template.',
+        });
+      }
+
+      pageCount = source.getPageCount();
+      if (pageCount < 1) {
+        return res.status(400).json({ success: false, message: 'The PDF has no pages' });
+      }
+      const firstPage = source.getPage(0);
+      pageWidth = firstPage.getWidth();
+      pageHeight = firstPage.getHeight();
+      upload = await uploadRawFile(
+        req.file.buffer,
+        folder,
+        req.file.originalname || 'certificate-template.pdf'
+      );
+    } else {
+      const imageDoc = await PDFDocument.create();
+      const image = req.file.mimetype === 'image/png'
+        ? await imageDoc.embedPng(req.file.buffer)
+        : await imageDoc.embedJpg(req.file.buffer);
+      pageWidth = image.width;
+      pageHeight = image.height;
+      upload = await uploadImage(
+        req.file.buffer,
+        folder,
+        req.file.originalname || 'certificate-template.png'
+      );
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        backgroundType: isPdf ? 'pdf' : 'image',
+        url: upload.url,
+        publicId: upload.publicId,
+        pageWidth,
+        pageHeight,
+        pageCount,
+        filename: req.file.originalname,
+        size: req.file.size,
+      },
+    });
+  } catch (error) {
+    console.error('Certificate template upload error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Failed to upload certificate template',
+      error: error.message,
+    });
+  }
+};
+
 export default {
   uploadSingleImage,
   uploadImages,
   uploadProfilePhoto,
   uploadVideoFile,
+  uploadAudioFile,
+  getVideoPresignedUrl,
   uploadProductImages,
   uploadCourseMedia,
   deleteUploadedFile,
-  getUploadStatus
+  getUploadStatus,
+  uploadCertificateTemplate
 };

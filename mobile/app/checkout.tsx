@@ -9,6 +9,8 @@ import { useAddressStore } from '../store/addressStore';
 import apiClient from '../utils/apiClient';
 import { API_URL } from '../config/api';
 import { openPaymentLink, savePendingPaymentLink, clearPendingPaymentLinks } from '../utils/paymentBrowser';
+import { isRazorpayNativeAvailable, payWithRazorpayNative, buildPrefill } from '../utils/razorpayNative';
+import { useAuthStore } from '../store/authStore';
 import { useTheme } from '../hooks/useTheme';
 import CouponSection from '../components/CouponSection';
 
@@ -40,7 +42,7 @@ export default function CheckoutScreen() {
     },
     scrollContent: {
         padding: 16,
-        paddingBottom: 100,
+        paddingBottom: 260,
     },
     section: {
         marginBottom: 24,
@@ -65,11 +67,15 @@ export default function CheckoutScreen() {
         shadowOpacity: 0.05,
         shadowRadius: 4,
         elevation: 2,
+        borderWidth: 1,
+        borderColor: colors.border,
     },
     formCard: {
         backgroundColor: colors.surface,
         borderRadius: 12,
         padding: 16,
+        borderWidth: 1,
+        borderColor: colors.border,
     },
     formTitle: {
         fontSize: 16,
@@ -78,7 +84,7 @@ export default function CheckoutScreen() {
         color: colors.text,
     },
     input: {
-        backgroundColor: colors.background,
+        backgroundColor: colors.surface,
         borderWidth: 1,
         borderColor: colors.border,
         borderRadius: 8,
@@ -134,7 +140,7 @@ export default function CheckoutScreen() {
     },
     defaultBadge: {      
         fontSize: 12,
-        color: '#10B981',
+        color: colors.success,
         fontWeight: '600',
     },
     addressName: {
@@ -145,7 +151,7 @@ export default function CheckoutScreen() {
     },
     addressText: {
         fontSize: 14,
-        color: '#4B5563',
+        color: colors.textSecondary,
         marginBottom: 2,
     },
     phoneText: {
@@ -196,7 +202,7 @@ export default function CheckoutScreen() {
     },
     paymentOptionActive: {
         borderColor: '#3B82F6',
-        backgroundColor: '#EFF6FF',
+        backgroundColor: colors.surfaceSecondary,
     },
     radioCircle: {
         width: 20,
@@ -227,11 +233,11 @@ export default function CheckoutScreen() {
     },
     referralBalanceText: {
         fontSize: 14,
-        color: '#4B5563',
+        color: colors.textSecondary,
     },
     referralBalanceValue: {
         fontWeight: '700',
-        color: '#EAB308',
+        color: colors.warning,
     },
     referralRateText: {
         fontSize: 12,
@@ -243,7 +249,7 @@ export default function CheckoutScreen() {
     },
     referralInput: {
         flex: 1,
-        backgroundColor: colors.background,
+        backgroundColor: colors.surface,
         borderWidth: 1,
         borderColor: colors.border,
         borderRadius: 8,
@@ -264,20 +270,22 @@ export default function CheckoutScreen() {
     referralDiscountText: {
         fontSize: 14,
         fontWeight: '600',
-        color: '#10B981',
+        color: colors.success,
     },
     summaryRow: {
         flexDirection: 'row',
         justifyContent: 'space-between',
-        marginBottom: 12,
+        alignItems: 'center',
+        paddingVertical: 6,
     },
     summaryLabel: {
         fontSize: 14,
+        fontWeight: '500',
         color: colors.textSecondary,
     },
     summaryValue: {
         fontSize: 14,
-        fontWeight: '600',
+        fontWeight: '700',
         color: colors.text,
     },
     divider: {
@@ -293,7 +301,7 @@ export default function CheckoutScreen() {
     totalValue: {    
         fontSize: 18,
         fontWeight: '700',
-        color: '#EAB308',
+        color: colors.text,
     },
     footer: {
         position: 'absolute',
@@ -304,6 +312,11 @@ export default function CheckoutScreen() {
         padding: 16,
         borderTopWidth: 1,
         borderTopColor: colors.border,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -3 },
+        shadowOpacity: 0.1,
+        shadowRadius: 6,
+        elevation: 8,
     },
     placeOrderButton: {
         backgroundColor: colors.text,
@@ -317,39 +330,39 @@ export default function CheckoutScreen() {
     disabledButton: {
         opacity: 0.6,
     },
-  placeOrderText: {
-    color: colors.surface,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  emptyCart: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 40,
-  },
-  emptyCartText: {
-    fontSize: 16,
-    color: colors.textSecondary,
-    marginTop: 16,
-    marginBottom: 24,
-  },
-  shopButton: {
-    backgroundColor: colors.text,
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 12,
-  },
-  shopButtonText: {
-    color: colors.surface,
-    fontSize: 14,
-    fontWeight: '600',
-  },
-});
+    placeOrderText: {
+        color: colors.surface,
+        fontSize: 16,
+        fontWeight: '700',
+    },
+    emptyCart: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 40,
+    },
+    emptyCartText: {
+        fontSize: 16,
+        color: colors.textSecondary,
+        marginTop: 16,
+        marginBottom: 24,
+    },
+    shopButton: {
+        backgroundColor: colors.text,
+        paddingVertical: 12,
+        paddingHorizontal: 24,
+        borderRadius: 12,
+    },
+    shopButtonText: {
+        color: colors.surface,
+        fontSize: 14,
+        fontWeight: '600',
+    },
+  });
     const router = useRouter();
     const insets = useSafeAreaInsets();
     const { cart, clearCart } = useCartStore();
-    const { createOrder, createOrderPaymentLink, confirmOrderPaymentLink, isLoading: isOrderLoading } = useOrderStore();
+    const { createOrder, createOrderPaymentLink, confirmOrderPaymentLink, verifyPayment, isLoading: isOrderLoading } = useOrderStore();
     const { addresses, fetchAddresses, addAddress, isLoading: isAddressLoading, error: addressError } = useAddressStore();
 
     const isMountedRef = useRef(true);
@@ -440,6 +453,50 @@ export default function CheckoutScreen() {
             // 2. Handle Payment Flow
             if (paymentMethod === 'razorpay' && result.orderId) {
                 const orderId = result.orderId;
+                const rzpOrder = (result as any).razorpay;
+
+                // Preferred: native Razorpay SDK checkout (no WebView/browser)
+                if (rzpOrder?.orderId && rzpOrder?.keyId && isRazorpayNativeAvailable()) {
+                    const payResult = await payWithRazorpayNative(
+                        {
+                            keyId: rzpOrder.keyId,
+                            orderId: rzpOrder.orderId,
+                            amount: rzpOrder.amount,
+                            currency: rzpOrder.currency || 'INR',
+                        },
+                        {
+                            description: `Order payment`,
+                            prefill: buildPrefill(useAuthStore.getState().user),
+                            notes: { type: 'order', orderId },
+                        }
+                    );
+
+                    if (payResult.status === 'success') {
+                        const verify = await verifyPayment({
+                            orderId,
+                            razorpayPaymentId: payResult.paymentId,
+                            razorpayOrderId: payResult.orderId,
+                            razorpaySignature: payResult.signature,
+                        });
+                        if (verify.success) {
+                            Alert.alert("Success", "Payment successful! Order confirmed.", [
+                                { text: "OK", onPress: () => { clearCart(); router.replace('/orders'); } }
+                            ]);
+                        } else {
+                            Alert.alert("Payment Verification", verify.message || "Payment received but verification failed. Check My Orders.");
+                        }
+                        return;
+                    }
+                    if (payResult.status === 'cancelled') {
+                        Alert.alert("Payment Cancelled", "Your order is saved as pending. You can retry payment from My Orders.");
+                        return;
+                    }
+                    if (payResult.status === 'error') {
+                        Alert.alert("Payment Error", payResult.message || "Native checkout failed. Trying browser checkout instead.");
+                        // Fall through to the browser-based payment-link flow below
+                    }
+                }
+
                 const linkResult = await createOrderPaymentLink(orderId);
                 if (!linkResult.success || !linkResult.url || !linkResult.paymentLinkId) {
                     Alert.alert("Error", linkResult.message || "Could not create payment link.");
@@ -529,6 +586,7 @@ export default function CheckoutScreen() {
     }
 
     const selectedAddress = addresses.find(a => a._id === selectedAddressId);
+    const finalTotal = Math.max(0, cart.total - (usePoints * pointValue));
 
     return (
         <View style={styles.container}>
@@ -601,7 +659,7 @@ export default function CheckoutScreen() {
                                     onChangeText={t => setNewAddress({ ...newAddress, pincode: t })}
                                 />
                                 <TextInput
-                                    style={[styles.input, { flex: 1 }]}
+                                    style={[styles.input, { flex: 1, backgroundColor: colors.surfaceSecondary }]}
                                     placeholder="Country"
                                     placeholderTextColor={colors.textSecondary}
                                     value={newAddress.country}
@@ -671,7 +729,7 @@ export default function CheckoutScreen() {
                                     )}
                                 </>
                             ) : (
-                                <ActivityIndicator color="#EAB308" />
+                                <ActivityIndicator color={colors.primary} />
                             )}
                         </View>
                     )}
@@ -740,7 +798,7 @@ export default function CheckoutScreen() {
                             </View>
                             {usePoints > 0 && (
                                 <View style={styles.referralDiscountRow}>
-                                    <Ionicons name="checkmark-circle" size={16} color="#10B981" />
+                                    <Ionicons name="checkmark-circle" size={16} color={colors.success} />
                                     <Text style={styles.referralDiscountText}>
                                         You&apos;ll save ₹{usePoints * pointValue} on this order
                                     </Text>
@@ -757,34 +815,51 @@ export default function CheckoutScreen() {
 
                 {/* Order Summary */}
                 <View style={styles.section}>
-                    <Text style={styles.sectionTitle}>Order Summary</Text>
+                    <View style={styles.sectionHeader}>
+                        <Ionicons name="receipt-outline" size={20} color={colors.text} />
+                        <Text style={styles.sectionTitle}>Order Summary</Text>
+                    </View>
                     <View style={styles.card}>
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Subtotal</Text>
                             <Text style={styles.summaryValue}>₹{cart.subtotal}</Text>
                         </View>
-                        {(cart.discount || 0) > 0 && (
+                        <View style={styles.summaryRow}>
+                            <Text style={styles.summaryLabel}>Shipping Fee</Text>
+                            <Text style={styles.summaryValue}>
+                                {(cart.shippingCharge ?? cart.shippingCost ?? 0) > 0
+                                    ? `₹${cart.shippingCharge ?? cart.shippingCost}`
+                                    : 'FREE'}
+                            </Text>
+                        </View>
+                        {cart.discount > 0 && (
                             <View style={styles.summaryRow}>
-                                <Text style={[styles.summaryLabel, { color: '#10B981' }]}>
-                                    Coupon Discount{cart.coupon?.code ? ` (${cart.coupon.code})` : ''}
+                                <Text style={[styles.summaryLabel, { color: colors.success }]}>
+                                    {cart.coupon?.code
+                                        ? `Coupon (${cart.coupon.code})`
+                                        : cart.offer?.title
+                                            ? `Offer (${cart.offer.title})`
+                                            : 'Discount'}
                                 </Text>
-                                <Text style={[styles.summaryValue, { color: '#10B981' }]}>-₹{cart.discount}</Text>
+                                <Text style={[styles.summaryValue, { color: colors.success }]}>-₹{cart.discount}</Text>
                             </View>
                         )}
-                        <View style={styles.summaryRow}>
-                            <Text style={styles.summaryLabel}>Shipping</Text>
-                            <Text style={styles.summaryValue}>₹{cart.shippingCost}</Text>
-                        </View>
                         {usePoints > 0 && (
                             <View style={styles.summaryRow}>
-                                <Text style={[styles.summaryLabel, { color: '#10B981' }]}>Referral Discount</Text>
-                                <Text style={[styles.summaryValue, { color: '#10B981' }]}>-₹{usePoints * pointValue}</Text>
+                                <Text style={[styles.summaryLabel, { color: colors.success }]}>Referral Discount</Text>
+                                <Text style={[styles.summaryValue, { color: colors.success }]}>-₹{usePoints * pointValue}</Text>
+                            </View>
+                        )}
+                        {(cart.tax ?? 0) > 0 && (
+                            <View style={styles.summaryRow}>
+                                <Text style={styles.summaryLabel}>Tax (GST)</Text>
+                                <Text style={styles.summaryValue}>+₹{Number(cart.tax).toFixed(2)}</Text>
                             </View>
                         )}
                         <View style={styles.divider} />
                         <View style={styles.summaryRow}>
                             <Text style={styles.totalLabel}>Total Amount</Text>
-                            <Text style={styles.totalValue}>₹{Math.max(0, cart.total - (usePoints * pointValue))}</Text>
+                            <Text style={styles.totalValue}>₹{finalTotal}</Text>
                         </View>
                     </View>
                 </View>
@@ -795,12 +870,15 @@ export default function CheckoutScreen() {
                     style={[styles.placeOrderButton, (isOrderLoading || isAddingAddress || isProcessing) && styles.disabledButton]}
                     onPress={handlePlaceOrder}
                     disabled={isOrderLoading || isAddingAddress || isProcessing}
+                    activeOpacity={0.85}
                 >
                     {isOrderLoading || isProcessing ? (
                         <ActivityIndicator color={colors.surface} />
                     ) : (
                         <>
-                            <Text style={styles.placeOrderText}>Place Order</Text>
+                            <Text style={styles.placeOrderText}>
+                                Place Order • ₹{finalTotal}
+                            </Text>
                             <Ionicons name="checkmark-circle-outline" size={20} color={colors.surface} />
                         </>
                     )}

@@ -2,6 +2,7 @@ import { Enrollment } from '../../models/enrollment.models.js';
 import { Course } from '../../models/course.models.js';
 import { evaluateCourseEnrollmentAccess } from '../../services/entitlement.service.js';
 import { syncUserCommunityMembershipsByPlan } from '../../services/planUpgrade.service.js';
+import { buildCourseViewerPayload } from '../../services/courseMedia.service.js';
 
 /**
  * Get published course catalog with access reason flags
@@ -40,18 +41,6 @@ export const getEnrollmentCatalog = async (req, res) => {
       const courseId = String(course._id);
       const courseCategory = String(course.category || '').toLowerCase();
       const alreadyEnrolled = enrolledCourseIdSet.has(courseId);
-
-      if (alreadyEnrolled) {
-        return {
-          ...course.toObject(),
-          access: {
-            canEnroll: false,
-            canAccess: true,
-            reason: 'already_enrolled',
-          },
-        };
-      }
-
       const enrollmentsInSameCategory = enrolledCategories.filter((category) => category === courseCategory).length;
       const decision = await evaluateCourseEnrollmentAccess({
         userId,
@@ -61,6 +50,18 @@ export const getEnrollmentCatalog = async (req, res) => {
         isAlreadyUsingCourseCategory: enrolledCategories.includes(courseCategory),
         enrollmentsInSameCategory,
       });
+
+      if (alreadyEnrolled) {
+        return {
+          ...course.toObject(),
+          access: {
+            canEnroll: false,
+            canAccess: !!decision.allowed,
+            reason: decision.allowed ? 'already_enrolled' : decision.reason,
+            message: decision.allowed ? null : (decision.message || null),
+          },
+        };
+      }
 
       return {
         ...course.toObject(),
@@ -271,7 +272,7 @@ export const getEnrollmentByCourse = async (req, res) => {
     const enrollment = await Enrollment.findOne({ userId, courseId })
       .populate({
         path: 'courseId',
-        select: 'title description icon color thumbnailUrl bannerUrl duration totalVideos totalPdfs videos pdfs liveSessions category'
+        select: 'title description icon color thumbnailUrl bannerUrl duration totalVideos totalPdfs videos pdfs audioLessons liveSessions category includedInPlans status'
       });
 
     if (!enrollment) {
@@ -286,10 +287,17 @@ export const getEnrollmentByCourse = async (req, res) => {
     enrollment.lastAccessedAt = new Date();
     await enrollment.save();
 
+    const enrollmentPayload = enrollment.toObject();
+    if (enrollmentPayload.courseId) {
+      enrollmentPayload.courseId = await buildCourseViewerPayload(enrollmentPayload.courseId, {
+        entitled: true,
+      });
+    }
+
     return res.status(200).json({
       success: true,
       message: "Enrollment fetched successfully",
-      enrollment,
+      enrollment: enrollmentPayload,
       isEnrolled: true
     });
 
@@ -311,7 +319,13 @@ export const updateVideoPosition = async (req, res) => {
   try {
     const userId = req.user._id;
     const { courseId } = req.params;
-    const { videoId, videoIndex } = req.body;
+    const {
+      videoId,
+      videoIndex,
+      positionSeconds,
+      durationSeconds,
+      isPaused = true
+    } = req.body;
 
     const enrollment = await Enrollment.findOne({ userId, courseId });
     if (!enrollment) {
@@ -321,26 +335,63 @@ export const updateVideoPosition = async (req, res) => {
       });
     }
 
-    // Validate videoIndex against course's actual video count
     const course = await Course.findById(enrollment.courseId).select('videos').lean();
-    const maxIndex = (course?.videos?.length || 1) - 1;
-    if (videoIndex < 0 || videoIndex > maxIndex) {
+    const courseVideos = course?.videos || [];
+
+    // The video must belong to this course. Prefer the posted id; fall back to
+    // the index only when no id was sent.
+    let resolvedIndex = videoId
+      ? courseVideos.findIndex((video) => String(video._id) === String(videoId))
+      : Number(videoIndex);
+    if (!Number.isInteger(resolvedIndex) || resolvedIndex < 0 || resolvedIndex >= courseVideos.length) {
       return res.status(400).json({
         success: false,
-        message: `videoIndex must be between 0 and ${maxIndex}`
+        message: 'Invalid video for this course'
       });
     }
 
-    enrollment.currentVideoId = videoId;
-    enrollment.currentVideoIndex = videoIndex;
+    const resolvedVideo = courseVideos[resolvedIndex];
+    if (videoId && String(videoId) !== String(resolvedVideo._id)) {
+      return res.status(400).json({ success: false, message: 'Video does not belong to this course' });
+    }
+
+    const rawPosition = Math.max(0, Number(positionSeconds) || 0);
+    const rawDuration = Math.max(0, Number(durationSeconds) || 0);
+    const duration = Math.min(rawDuration, 12 * 60 * 60);
+    const position = duration > 0 ? Math.min(rawPosition, duration) : rawPosition;
+
+    enrollment.currentVideoId = resolvedVideo._id;
+    enrollment.currentVideoIndex = resolvedIndex;
     enrollment.lastAccessedAt = new Date();
+    enrollment.lastPlayedAt = new Date();
+    enrollment.hasStartedLearning = true;
+    enrollment.lastVideoPositionSeconds = position;
+    enrollment.lastVideoDurationSeconds = duration;
+    enrollment.videoProgress = [
+      ...(enrollment.videoProgress || []).filter(
+        (entry) => String(entry.videoId) !== String(resolvedVideo._id)
+      ),
+      {
+        videoId: resolvedVideo._id,
+        positionSeconds: position,
+        durationSeconds: duration,
+        updatedAt: new Date(),
+      },
+    ];
+
+    if (isPaused !== false) {
+      enrollment.lastPausedAt = new Date();
+    }
+
     await enrollment.save();
 
     return res.status(200).json({
       success: true,
       message: "Position updated",
       currentVideoId: enrollment.currentVideoId,
-      currentVideoIndex: enrollment.currentVideoIndex
+      currentVideoIndex: enrollment.currentVideoIndex,
+      lastVideoPositionSeconds: enrollment.lastVideoPositionSeconds,
+      lastVideoDurationSeconds: enrollment.lastVideoDurationSeconds
     });
 
   } catch (error) {
@@ -349,6 +400,63 @@ export const updateVideoPosition = async (req, res) => {
       success: false,
       message: "Internal server error",
       error: error.message
+    });
+  }
+};
+
+/**
+ * Update current audio position (for listen proof / resume)
+ * PATCH /api/enrollments/course/:courseId/audio/:audioId/position
+ */
+export const updateAudioPosition = async (req, res) => {
+  try {
+    const userId = req.user._id;
+    const { courseId, audioId } = req.params;
+    const { positionSeconds, durationSeconds } = req.body;
+
+    const enrollment = await Enrollment.findOne({ userId, courseId });
+    if (!enrollment) {
+      return res.status(404).json({ success: false, message: 'Enrollment not found' });
+    }
+
+    const course = await Course.findById(courseId).select('audioLessons').lean();
+    const lesson = (course?.audioLessons || []).find(
+      (item) => String(item._id) === String(audioId)
+    );
+    if (!lesson) {
+      return res.status(400).json({ success: false, message: 'Audio lesson does not belong to this course' });
+    }
+
+    const rawPosition = Math.max(0, Number(positionSeconds) || 0);
+    const rawDuration = Math.max(0, Number(durationSeconds) || 0);
+    const duration = Math.min(rawDuration, 12 * 60 * 60);
+    const position = duration > 0 ? Math.min(rawPosition, duration) : rawPosition;
+
+    enrollment.audioProgress = [
+      ...(enrollment.audioProgress || []).filter(
+        (entry) => String(entry.audioId) !== String(audioId)
+      ),
+      {
+        audioId,
+        positionSeconds: position,
+        durationSeconds: duration,
+        updatedAt: new Date(),
+      },
+    ];
+    enrollment.lastAccessedAt = new Date();
+    await enrollment.save();
+
+    return res.status(200).json({
+      success: true,
+      message: 'Audio position updated',
+      data: { audioId, positionSeconds: position, durationSeconds: duration },
+    });
+  } catch (error) {
+    console.error('Error updating audio position:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Internal server error',
+      error: error.message,
     });
   }
 };
@@ -371,14 +479,7 @@ export const unenrollFromCourse = async (req, res) => {
       });
     }
 
-    const course = await Course.findById(courseId);
-    if (course) {
-      course.enrollmentCount = Math.max(0, (course.enrollmentCount || 0) - 1);
-      if (enrollment.isCompleted) {
-        course.completionCount = Math.max(0, (course.completionCount || 0) - 1);
-      }
-      await course.save();
-    }
+    // Course counts are maintained by the Enrollment post-delete hook.
 
     if (enrollment.isCompleted) {
       const { Certificate } = await import('../../models/certificate.models.js');
@@ -444,7 +545,9 @@ export const checkEnrollmentStatus = async (req, res) => {
 };
 
 /**
- * Get continue learning data (recently accessed courses)
+ * Get continue learning data.
+ * Only returns courses where the user actually started a video and paused it,
+ * and has not finished that video yet.
  * GET /api/enrollments/continue-learning
  */
 export const getContinueLearning = async (req, res) => {
@@ -454,14 +557,28 @@ export const getContinueLearning = async (req, res) => {
 
     const enrollments = await Enrollment.find({
       userId,
-      isCompleted: false
+      isCompleted: false,
+      hasStartedLearning: true,
+      lastPausedAt: { $ne: null },
+      lastVideoPositionSeconds: { $gt: 0 },
+      $expr: {
+        $or: [
+          { $lte: ['$lastVideoDurationSeconds', 0] },
+          {
+            $lt: [
+              '$lastVideoPositionSeconds',
+              { $multiply: ['$lastVideoDurationSeconds', 0.99] }
+            ]
+          }
+        ]
+      }
     })
       .populate({
         path: 'courseId',
         select: 'title icon color thumbnailUrl totalVideos'
       })
-      .sort({ lastAccessedAt: -1 })
-      .limit(parseInt(limit));
+      .sort({ lastPausedAt: -1, lastAccessedAt: -1 })
+      .limit(Math.min(50, Math.max(1, parseInt(limit, 10) || 5)));
 
     return res.status(200).json({
       success: true,
@@ -471,7 +588,11 @@ export const getContinueLearning = async (req, res) => {
           _id: e._id,
           progress: e.progress,
           currentVideoIndex: e.currentVideoIndex,
-          lastAccessedAt: e.lastAccessedAt
+          currentVideoId: e.currentVideoId,
+          lastAccessedAt: e.lastAccessedAt,
+          lastPausedAt: e.lastPausedAt,
+          lastVideoPositionSeconds: e.lastVideoPositionSeconds,
+          lastVideoDurationSeconds: e.lastVideoDurationSeconds
         },
         course: e.courseId
       }))
@@ -487,76 +608,4 @@ export const getContinueLearning = async (req, res) => {
   }
 };
 
-/**
- * Mark an entire course as complete
- * POST /api/enrollments/course/:courseId/complete
- */
-export const markCourseComplete = async (req, res) => {
-  try {
-    const userId = req.user._id;
-    const { courseId } = req.params;
-
-    const enrollment = await Enrollment.findOne({ userId, courseId });
-    if (!enrollment) {
-      return res.status(404).json({
-        success: false,
-        message: "Enrollment not found. Please enroll in this course first."
-      });
-    }
-
-    const course = await Course.findById(courseId);
-    if (!course) {
-      return res.status(404).json({
-        success: false,
-        message: "Course not found"
-      });
-    }
-
-    if (enrollment.isCompleted) {
-      return res.status(200).json({
-        success: true,
-        message: "Course is already marked as complete",
-        progress: 100,
-        isCompleted: true,
-        completedAt: enrollment.completedAt
-      });
-    }
-
-    if (Array.isArray(course.videos)) {
-      course.videos.forEach(v => enrollment.markVideoComplete(v._id));
-    }
-    if (Array.isArray(course.pdfs)) {
-      course.pdfs.forEach(p => enrollment.markPdfComplete(p._id));
-    }
-
-    const totalVideos = Array.isArray(course.videos) ? course.videos.length : 0;
-    const totalPdfs = Array.isArray(course.pdfs) ? course.pdfs.length : 0;
-    enrollment.updateProgress(totalVideos, totalPdfs);
-    await enrollment.save();
-
-    const { handleCourseCompletion } = await import('../../services/courseCompletion.service.js');
-    handleCourseCompletion(userId, courseId).catch(err =>
-      console.error('Post-completion hook failed:', err.message)
-    );
-
-    console.log(`Course ${courseId} marked complete for user ${userId}.`);
-
-    return res.status(200).json({
-      success: true,
-      message: "Course marked as completed successfully",
-      progress: enrollment.progress,
-      isCompleted: enrollment.isCompleted,
-      completedVideosCount: enrollment.completedVideos.length,
-      completedPdfsCount: enrollment.completedPdfs.length
-    });
-
-  } catch (error) {
-    console.error("Error marking course complete:", error);
-    return res.status(500).json({
-      success: false,
-      message: "Internal server error",
-      error: error.message
-    });
-  }
-};
 

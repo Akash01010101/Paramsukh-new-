@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
-import { AlertTriangle, Crown, Edit3, Plus, RefreshCw, Save, Search } from "lucide-react";
+import { AlertTriangle, Crown, Edit3, Plus, RefreshCw, Save, Search, Trash2, Upload } from "lucide-react";
 import toast from "react-hot-toast";
 import { apiClient } from "@/lib/api/client";
 
@@ -16,12 +16,26 @@ interface CourseSelection {
   eligibleCategories: string[];
 }
 
+interface PreviewVideo {
+  title: string;
+  videoUrl: string;
+  thumbnailUrl?: string | null;
+  duration?: string;
+}
+
+interface PreviewVideoForm {
+  id: string;
+  title: string;
+  videoUrl: string;
+  thumbnailUrl: string;
+  duration: string;
+}
+
 interface MembershipPlan {
   _id: string;
   title: string;
   slug: string;
-  shortDescription?: string;
-  longDescription?: string;
+  description?: string;
   status: PlanStatus;
   displayOrder: number;
   validityDays: number;
@@ -35,14 +49,18 @@ interface MembershipPlan {
   access?: {
     courseSelection?: CourseSelection;
     communityAccess?: boolean;
+    inheritedPlanIds?: string[];
   };
+  planKind?: "standalone" | "tiered";
+  tierLevel?: number;
+  previewVideos?: PreviewVideo[];
+  courseCount?: number;
 }
 
 interface PlanFormState {
   title: string;
   slug: string;
-  shortDescription: string;
-  longDescription: string;
+  description: string;
   status: PlanStatus;
   displayOrder: number;
   validityDays: number;
@@ -51,10 +69,14 @@ interface PlanFormState {
   currency: string;
   courseSelectionEnabled: boolean;
   communityAccess: boolean;
+  planKind: "standalone" | "tiered";
+  tierLevel: number;
+  inheritedPlanIds: string[];
   maxSelectableCourses: number;
   eligibleCoursesMode: EligibleCoursesMode;
   eligibleCourseIds: string[];
   eligibleCategoriesText: string;
+  previewVideos: PreviewVideoForm[];
 }
 
 type FormErrors = Partial<Record<
@@ -68,8 +90,7 @@ type FormErrors = Partial<Record<
 const DEFAULT_FORM: PlanFormState = {
   title: "",
   slug: "",
-  shortDescription: "",
-  longDescription: "",
+  description: "",
   status: "draft",
   displayOrder: 0,
   validityDays: 365,
@@ -78,11 +99,17 @@ const DEFAULT_FORM: PlanFormState = {
   currency: "INR",
   courseSelectionEnabled: false,
   communityAccess: false,
+  planKind: "standalone",
+  tierLevel: 0,
+  inheritedPlanIds: [],
   maxSelectableCourses: 3,
   eligibleCoursesMode: "all_published",
   eligibleCourseIds: [],
   eligibleCategoriesText: "",
+  previewVideos: [],
 };
+
+const makeRowId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
 const toSlug = (value: string) => {
   return String(value || "")
@@ -116,11 +143,23 @@ export default function MembershipPlansPage() {
   const [planUsage, setPlanUsage] = useState<Record<string, number>>({});
   const hasInitializedSelection = useRef(false);
   const [allCourses, setAllCourses] = useState<{ _id: string; title: string }[]>([]);
+  const [uploadingRow, setUploadingRow] = useState<string | null>(null);
 
   const selectedPlan = useMemo(
     () => plans.find((plan) => plan._id === selectedPlanId) || null,
     [plans, selectedPlanId]
   );
+
+  const otherTieredPlans = useMemo(() => {
+    const currentTierLevel = Number(form.tierLevel || 0);
+    return plans.filter((plan) => {
+      if (plan.planKind !== "tiered" || plan._id === selectedPlanId) {
+        return false;
+      }
+      const candidateTierLevel = Number(plan.tierLevel || 0);
+      return candidateTierLevel > 0 && candidateTierLevel < currentTierLevel;
+    });
+  }, [plans, selectedPlanId, form.tierLevel]);
 
   const filteredPlans = useMemo(() => {
     const query = searchTerm.trim().toLowerCase();
@@ -131,7 +170,7 @@ export default function MembershipPlansPage() {
       (plan) =>
         plan.title.toLowerCase().includes(query) ||
         plan.slug.toLowerCase().includes(query) ||
-        (plan.shortDescription || "").toLowerCase().includes(query)
+        (plan.description || "").toLowerCase().includes(query)
     );
   }, [plans, searchTerm]);
 
@@ -193,8 +232,7 @@ export default function MembershipPlansPage() {
     setForm({
       title: selectedPlan.title || "",
       slug: selectedPlan.slug || "",
-      shortDescription: selectedPlan.shortDescription || "",
-      longDescription: selectedPlan.longDescription || "",
+      description: selectedPlan.description || "",
       status: selectedPlan.status || "draft",
       displayOrder: selectedPlan.displayOrder ?? 0,
       validityDays: selectedPlan.validityDays ?? 365,
@@ -203,10 +241,20 @@ export default function MembershipPlansPage() {
       currency: selectedPlan.pricing?.oneTime?.currency || "INR",
       courseSelectionEnabled: !!selectedPlan.access?.courseSelection?.enabled,
       communityAccess: !!selectedPlan.access?.communityAccess,
+      planKind: selectedPlan.planKind === "tiered" ? "tiered" : "standalone",
+      tierLevel: selectedPlan.tierLevel ?? 0,
+      inheritedPlanIds: (selectedPlan.access?.inheritedPlanIds || []).map((id) => String(id)),
       maxSelectableCourses: selectedPlan.access?.courseSelection?.maxSelectableCourses ?? 3,
       eligibleCoursesMode: selectedPlan.access?.courseSelection?.eligibleCoursesMode || "all_published",
       eligibleCourseIds: (selectedPlan.access?.courseSelection?.eligibleCourseIds || []).map((id) => String(id)),
       eligibleCategoriesText: (selectedPlan.access?.courseSelection?.eligibleCategories || []).join(", "),
+      previewVideos: (selectedPlan.previewVideos || []).map((video) => ({
+        id: makeRowId(),
+        title: video.title || "",
+        videoUrl: video.videoUrl || "",
+        thumbnailUrl: video.thumbnailUrl || "",
+        duration: video.duration || "",
+      })),
     });
   }, [selectedPlan]);
 
@@ -235,6 +283,46 @@ export default function MembershipPlansPage() {
       }
       return next;
     });
+  };
+
+  const addPreviewVideo = () => {
+    updateField("previewVideos", [
+      ...form.previewVideos,
+      { id: makeRowId(), title: "", videoUrl: "", thumbnailUrl: "", duration: "" },
+    ]);
+  };
+
+  const updatePreviewVideo = (id: string, patch: Partial<PreviewVideoForm>) => {
+    updateField(
+      "previewVideos",
+      form.previewVideos.map((video) => (video.id === id ? { ...video, ...patch } : video))
+    );
+  };
+
+  const removePreviewVideo = (id: string) => {
+    updateField("previewVideos", form.previewVideos.filter((video) => video.id !== id));
+  };
+
+  const uploadPreviewMedia = async (id: string, file: File, kind: "video" | "image") => {
+    const formData = new FormData();
+    formData.append(kind === "video" ? "video" : "image", file);
+
+    setUploadingRow(id);
+    try {
+      const endpoint = kind === "video" ? "/api/upload/video" : "/api/upload/image";
+      const response = await apiClient.post(endpoint, formData, { timeout: 30 * 60 * 1000 });
+      const url = response.data?.data?.url;
+      if (response.data?.success && url) {
+        updatePreviewVideo(id, kind === "video" ? { videoUrl: url } : { thumbnailUrl: url });
+        toast.success(kind === "video" ? "Video uploaded" : "Thumbnail uploaded");
+      } else {
+        toast.error("Upload failed");
+      }
+    } catch (error: any) {
+      toast.error(error.response?.data?.message || "Upload failed");
+    } finally {
+      setUploadingRow(null);
+    }
   };
 
   const validateForm = () => {
@@ -267,12 +355,13 @@ export default function MembershipPlansPage() {
     return {
       title: form.title.trim(),
       slug,
-      shortDescription: form.shortDescription.trim(),
-      longDescription: form.longDescription.trim(),
+      description: form.description.trim(),
       status: form.status,
       displayOrder: Number(form.displayOrder || 0),
       validityDays: Number(form.validityDays || 365),
       isLifetime: form.isLifetime,
+      planKind: form.planKind,
+      tierLevel: Number(form.tierLevel || 0),
       pricing: {
         oneTime: {
           amount: Number(form.amount || 0),
@@ -290,6 +379,7 @@ export default function MembershipPlansPage() {
         communityAccess: form.communityAccess,
         counselingAccess: false,
         eventAccess: false,
+        inheritedPlanIds: form.planKind === "tiered" ? form.inheritedPlanIds : [],
         courseSelection: {
           enabled: form.courseSelectionEnabled,
           maxSelectableCourses: Number(form.maxSelectableCourses || 3),
@@ -302,6 +392,7 @@ export default function MembershipPlansPage() {
             : [],
         },
       },
+      previewVideos: form.previewVideos.map(({ id, ...video }) => video),
     };
   };
 
@@ -376,14 +467,11 @@ export default function MembershipPlansPage() {
   };
 
   const handleDeletePlan = async (plan: MembershipPlan) => {
-    const usageCount = planUsage[plan.slug] || 0;
-    if (usageCount > 0) {
-      toast.error(`Cannot delete ${plan.title}. ${usageCount} user(s) are currently assigned.`);
-      return;
-    }
-
     const confirmed = window.confirm(
-      `Delete "${plan.title}" permanently?\n\nThis removes plan mappings and cannot be undone.`
+      `Delete "${plan.title}" permanently?\n\n` +
+        `This removes all related records (course mappings, memberships and community groups) ` +
+        `and resets affected users to the free plan. User accounts are kept.\n\n` +
+        `This cannot be undone.`
     );
     if (!confirmed) {
       return;
@@ -391,8 +479,25 @@ export default function MembershipPlansPage() {
 
     try {
       setDeletingPlanId(plan._id);
-      await apiClient.delete(`/api/membership-plans/${plan._id}`);
-      toast.success("Plan deleted");
+
+      try {
+        await apiClient.delete(`/api/membership-plans/${plan._id}`);
+      } catch (error: any) {
+        const data = error.response?.data;
+        if (error.response?.status === 409 && data?.requiresConfirmation) {
+          const proceed = window.confirm(`${data.message}\n\nDelete the plan and all related records now?`);
+          if (!proceed) {
+            return;
+          }
+          await apiClient.delete(`/api/membership-plans/${plan._id}`, {
+            data: { force: true },
+          });
+        } else {
+          throw error;
+        }
+      }
+
+      toast.success("Plan deleted. User accounts were preserved.");
 
       if (selectedPlanId === plan._id) {
         setSelectedPlanId(null);
@@ -480,6 +585,16 @@ export default function MembershipPlansPage() {
                   </span>
                 </div>
                 <p className="text-xs text-gray-500 mt-1">slug: {plan.slug}</p>
+                <p className="text-xs mt-1">
+                  {plan.planKind === "tiered" ? (
+                    <span className="text-indigo-600 font-medium">Tier {plan.tierLevel ?? 0}</span>
+                  ) : (
+                    <span className="text-gray-400">Standalone</span>
+                  )}
+                  {(plan.access?.inheritedPlanIds?.length || 0) > 0 && (
+                    <span className="text-gray-500"> · Includes {plan.access!.inheritedPlanIds!.length}</span>
+                  )}
+                </p>
                 <p className="text-sm text-gray-700 mt-2">₹{(plan.pricing?.oneTime?.amount || 0).toLocaleString("en-IN")}</p>
                 <p className="text-xs text-gray-500 mt-1">Users: {planUsage[plan.slug] || 0}</p>
                 {plan.access?.courseSelection?.enabled && (
@@ -635,20 +750,12 @@ export default function MembershipPlansPage() {
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Short Description</label>
-            <input
-              value={form.shortDescription}
-              onChange={(event) => setForm((prev) => ({ ...prev, shortDescription: event.target.value }))}
-              className="w-full px-3 py-2 border border-gray-300 rounded-lg"
-            />
-          </div>
-
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Long Description</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Description</label>
             <textarea
-              value={form.longDescription}
-              onChange={(event) => setForm((prev) => ({ ...prev, longDescription: event.target.value }))}
+              value={form.description}
+              onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
               rows={3}
+              placeholder="Shown on the plan card in the app"
               className="w-full px-3 py-2 border border-gray-300 rounded-lg"
             />
           </div>
@@ -758,6 +865,134 @@ export default function MembershipPlansPage() {
             </div>
           </div>
 
+          <div className="border border-gray-200 rounded-lg p-4 space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-sm font-semibold text-gray-900">Preview videos</h3>
+                <p className="text-xs text-gray-500 mt-1">
+                  Free videos users can watch before buying this plan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={addPreviewVideo}
+                className="px-3 py-1.5 text-sm font-medium text-secondary border border-gray-300 rounded-lg hover:bg-gray-50 flex items-center gap-1"
+              >
+                <Plus className="w-4 h-4" /> Add video
+              </button>
+            </div>
+
+            {form.previewVideos.length === 0 ? (
+              <p className="text-sm text-gray-500">No preview videos yet.</p>
+            ) : (
+              <div className="space-y-3">
+                {form.previewVideos.map((video) => (
+                  <div key={video.id} className="border border-gray-200 rounded-lg p-3 space-y-3 bg-gray-50">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-gray-600">Preview video</span>
+                      <button
+                        type="button"
+                        onClick={() => removePreviewVideo(video.id)}
+                        className="text-xs text-red-600 hover:text-red-700 flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> Remove
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">Title</label>
+                      <input
+                        value={video.title}
+                        onChange={(event) => updatePreviewVideo(video.id, { title: event.target.value })}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                        placeholder="Sample lesson"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-gray-600 mb-1">Video</label>
+                      <div className="flex gap-2">
+                        <input
+                          type="url"
+                          value={video.videoUrl}
+                          onChange={(event) => updatePreviewVideo(video.id, { videoUrl: event.target.value })}
+                          className="flex-1 px-3 py-2 border border-gray-300 rounded-lg"
+                          placeholder="https://... or upload"
+                        />
+                        <div className="relative">
+                          <input
+                            type="file"
+                            accept="video/*"
+                            disabled={uploadingRow === video.id}
+                            onChange={(event) => {
+                              const file = event.target.files?.[0];
+                              if (file) uploadPreviewMedia(video.id, file, "video");
+                              event.target.value = "";
+                            }}
+                            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+                          />
+                          <button
+                            type="button"
+                            disabled={uploadingRow === video.id}
+                            className="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-100 text-sm text-secondary flex items-center gap-1 whitespace-nowrap"
+                          >
+                            <Upload className="w-4 h-4" />
+                            {uploadingRow === video.id ? "Uploading..." : "Upload"}
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="md:col-span-2">
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Thumbnail URL</label>
+                        <div className="flex gap-2">
+                          <input
+                            type="url"
+                            value={video.thumbnailUrl}
+                            onChange={(event) => updatePreviewVideo(video.id, { thumbnailUrl: event.target.value })}
+                            className="flex-1 px-3 py-2 border border-gray-300 rounded-lg"
+                            placeholder="https://..."
+                          />
+                          <div className="relative">
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={uploadingRow === video.id}
+                              onChange={(event) => {
+                                const file = event.target.files?.[0];
+                                if (file) uploadPreviewMedia(video.id, file, "image");
+                                event.target.value = "";
+                              }}
+                              className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-not-allowed"
+                            />
+                            <button
+                              type="button"
+                              disabled={uploadingRow === video.id}
+                              className="px-3 py-2 border border-gray-300 rounded-lg hover:bg-gray-100 text-sm text-secondary flex items-center gap-1 whitespace-nowrap"
+                            >
+                              <Upload className="w-4 h-4" /> Image
+                            </button>
+                          </div>
+                          <p className="text-xs text-gray-400 mt-1">Recommended: 600 × 400 px (3:2 ratio)</p>
+                        </div>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-gray-600 mb-1">Duration</label>
+                        <input
+                          value={video.duration}
+                          onChange={(event) => updatePreviewVideo(video.id, { duration: event.target.value })}
+                          className="w-full px-3 py-2 border border-gray-300 rounded-lg"
+                          placeholder="5:30"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50">
             <h3 className="text-sm font-semibold text-gray-900">Community Access</h3>
             <label className="flex items-center gap-2 text-sm text-gray-700">
@@ -771,6 +1006,90 @@ export default function MembershipPlansPage() {
             <p className="text-xs text-gray-500">
               Users on this plan get access to plan-based community groups and category subgroups.
             </p>
+          </div>
+
+          <div className="border border-gray-200 rounded-lg p-4 space-y-4">
+            <div>
+              <h3 className="text-sm font-semibold text-gray-900">Plan relationships</h3>
+              <p className="text-xs text-gray-500 mt-1">
+                Standalone plans are buyable on their own. Tiered plans can include lower-tier plans so buyers of a
+                higher tier are not offered the included plans again.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap gap-5">
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="radio"
+                  name="planKind"
+                  checked={form.planKind === "standalone"}
+                  onChange={() => setForm((prev) => ({ ...prev, planKind: "standalone", inheritedPlanIds: [] }))}
+                />
+                Standalone
+              </label>
+              <label className="flex items-center gap-2 text-sm text-gray-700">
+                <input
+                  type="radio"
+                  name="planKind"
+                  checked={form.planKind === "tiered"}
+                  onChange={() => updateField("planKind", "tiered")}
+                />
+                Part of a hierarchy (tiered)
+              </label>
+            </div>
+
+            {form.planKind === "tiered" && (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-1">Tier level</label>
+                  <input
+                    type="number"
+                    min={0}
+                    value={form.tierLevel}
+                    onChange={(event) => updateField("tierLevel", Number(event.target.value || 0))}
+                    className="w-32 px-3 py-2 border border-gray-300 rounded-lg"
+                  />
+                  <p className="text-xs text-gray-500 mt-1">
+                    Lower number = lower tier (e.g. Bronze 1, Copper 2, Silver 3).
+                  </p>
+                </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Includes plans</label>
+                  {otherTieredPlans.length === 0 ? (
+                    <p className="text-sm text-gray-500">
+                      No other tiered plans yet. Mark lower tiers as &ldquo;Part of a hierarchy&rdquo; first.
+                    </p>
+                  ) : (
+                    <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-200 bg-white p-3 space-y-1.5">
+                      {otherTieredPlans.map((plan) => (
+                        <label
+                          key={plan._id}
+                          className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer hover:bg-gray-50 rounded px-1 py-0.5"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={form.inheritedPlanIds.includes(plan._id)}
+                            onChange={(event) => {
+                              const checked = event.target.checked;
+                              setForm((prev) => ({
+                                ...prev,
+                                inheritedPlanIds: checked
+                                  ? Array.from(new Set([...prev.inheritedPlanIds, plan._id]))
+                                  : prev.inheritedPlanIds.filter((id) => id !== plan._id),
+                              }));
+                            }}
+                          />
+                          <span className="truncate">{plan.title}</span>
+                          <span className="ml-auto text-xs text-gray-400">Tier {plan.tierLevel ?? 0}</span>
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  <p className="text-xs text-gray-500 mt-1">Selected: {form.inheritedPlanIds.length} plan(s)</p>
+                </div>
+              </>
+            )}
           </div>
 
           <div className="border border-gray-200 rounded-lg p-4 space-y-3 bg-gray-50">
@@ -788,7 +1107,7 @@ export default function MembershipPlansPage() {
                   {form.status}
                 </span>
               </div>
-              <p className="text-sm text-gray-600 mt-2">{form.shortDescription || "No short description yet."}</p>
+                <p className="text-sm text-gray-600 mt-2 line-clamp-2">{form.description || "No description yet."}</p>
               <div className="mt-3 flex flex-wrap gap-2 text-xs">
                 <span className="px-2 py-1 rounded bg-blue-50 text-blue-700">INR {Number(form.amount || 0).toLocaleString("en-IN")}</span>
                 <span className="px-2 py-1 rounded bg-indigo-50 text-indigo-700">

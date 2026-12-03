@@ -1,4 +1,6 @@
 import { Course, Assignment } from '../../models/course.models.js';
+import { notifyCourseContentAdded } from '../../services/notificationAutomation.service.js';
+import { sanitizeAssignmentForUser } from '../../services/courseContentSanitizer.service.js';
 
 /**
  * Add an assignment (standalone or linked to a video)
@@ -60,6 +62,10 @@ export const addAssignment = async (req, res) => {
 
         await course.save();
 
+        notifyCourseContentAdded(course, 'quiz', title).catch((error) =>
+            console.error('Course content notification failed:', error?.message)
+        );
+
         return res.status(201).json({
             success: true,
             message: "Assignment added successfully",
@@ -92,7 +98,7 @@ export const getCourseAssignments = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            assignments: course.assignments || []
+            assignments: (course.assignments || []).map(sanitizeAssignmentForUser)
         });
     } catch (error) {
         console.error("❌ Error in fetching assignments:", error);
@@ -132,7 +138,7 @@ export const getVideoAssignments = async (req, res) => {
 
         return res.status(200).json({
             success: true,
-            assignments: video.assignments || []
+            assignments: (video.assignments || []).map(sanitizeAssignmentForUser)
         });
     } catch (error) {
         console.error("❌ Error in fetching video assignments:", error);

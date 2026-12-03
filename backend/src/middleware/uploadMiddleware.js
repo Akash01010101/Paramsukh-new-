@@ -2,10 +2,13 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 
+// Maximum size for a single video upload (3GB)
+const MAX_VIDEO_BYTES = 3 * 1024 * 1024 * 1024;
+
 // Configure multer for memory storage (we'll upload to Cloudinary from memory)
 const storage = multer.memoryStorage();
 
-// For large videos, store on disk temporarily to avoid buffering 1GB in RAM
+// For large videos, store on disk temporarily to avoid buffering up to 3GB in RAM
 const videoStorage = multer.diskStorage({
   destination: (req, file, cb) => {
     try {
@@ -33,14 +36,34 @@ const imageFilter = (req, file, cb) => {
   }
 };
 
-// File filter for videos
+// File filter for videos (audio is accepted here for backward compatibility
+// with the legacy podcast upload flow that posts to /upload/video).
 const videoFilter = (req, file, cb) => {
-  const allowedMimes = ['video/mp4', 'video/mpeg', 'video/quicktime', 'video/x-msvideo', 'video/webm'];
+  const allowedMimes = [
+    'video/mp4', 'video/mpeg', 'video/quicktime', 'video/x-msvideo', 'video/webm',
+    'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a',
+    'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/aac',
+  ];
 
   if (allowedMimes.includes(file.mimetype)) {
     cb(null, true);
   } else {
-    cb(new Error('Invalid file type. Only MP4, MPEG, MOV, AVI and WebM are allowed.'), false);
+    cb(new Error('Invalid file type. Only MP4, MPEG, MOV, AVI, WebM, MP3, M4A, WAV, OGG and AAC are allowed.'), false);
+  }
+};
+
+// File filter for audio uploads
+const audioFilter = (req, file, cb) => {
+  const allowedMimes = [
+    'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a',
+    'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/aac',
+    'audio/flac', 'audio/x-flac',
+  ];
+
+  if (allowedMimes.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Invalid file type. Only MP3, M4A, WAV, OGG, AAC and FLAC are allowed.'), false);
   }
 };
 
@@ -81,7 +104,9 @@ const spreadsheetFilter = (req, file, cb) => {
 const mediaFilter = (req, file, cb) => {
   const allowedMimes = [
     'image/jpeg', 'image/jpg', 'image/png', 'image/gif', 'image/webp',
-    'video/mp4', 'video/mpeg', 'video/quicktime', 'video/x-msvideo', 'video/webm'
+    'video/mp4', 'video/mpeg', 'video/quicktime', 'video/x-msvideo', 'video/webm',
+    'audio/mpeg', 'audio/mp3', 'audio/mp4', 'audio/x-m4a', 'audio/m4a',
+    'audio/wav', 'audio/x-wav', 'audio/ogg', 'audio/webm', 'audio/aac',
   ];
 
   if (allowedMimes.includes(file.mimetype)) {
@@ -90,6 +115,26 @@ const mediaFilter = (req, file, cb) => {
     cb(new Error('Invalid file type.'), false);
   }
 };
+
+// File filter for certificate template backgrounds (image or PDF)
+const certificateTemplateFilter = (req, file, cb) => {
+  const allowedMimes = ['image/jpeg', 'image/jpg', 'image/png', 'application/pdf'];
+
+  if (allowedMimes.includes(file.mimetype)) {
+    cb(null, true);
+  } else {
+    cb(new Error('Invalid file type. Upload a PNG, JPG, or PDF certificate template.'), false);
+  }
+};
+
+// Single certificate template background (max 20MB)
+export const uploadCertificateTemplateBackground = multer({
+  storage: storage,
+  fileFilter: certificateTemplateFilter,
+  limits: {
+    fileSize: 20 * 1024 * 1024
+  }
+}).single('file');
 
 // Single image upload (max 5MB)
 export const uploadSingleImage = multer({
@@ -110,14 +155,23 @@ export const uploadMultipleImages = multer({
   }
 }).array('images', 10);
 
-// Single video upload (max 2GB)
+// Single video upload (max 3GB)
 export const uploadSingleVideo = multer({
   storage: videoStorage,
   fileFilter: videoFilter,
   limits: {
-    fileSize: 2 * 1024 * 1024 * 1024 // 2GB
+    fileSize: MAX_VIDEO_BYTES // 3GB
   }
 }).single('video');
+
+// Single audio upload (max 500MB)
+export const uploadSingleAudio = multer({
+  storage: videoStorage,
+  fileFilter: audioFilter,
+  limits: {
+    fileSize: 500 * 1024 * 1024
+  }
+}).single('audio');
 
 // Profile photo upload (max 2MB)
 export const uploadProfilePhoto = multer({
@@ -151,7 +205,7 @@ export const uploadMixedMedia = multer({
   storage: storage,
   fileFilter: mediaFilter,
   limits: {
-    fileSize: 2 * 1024 * 1024 * 1024, // 2GB
+    fileSize: MAX_VIDEO_BYTES, // 3GB
     files: 10
   }
 }).array('media', 10);
@@ -198,9 +252,11 @@ export default {
   uploadSingleImage,
   uploadMultipleImages,
   uploadSingleVideo,
+  uploadSingleAudio,
   uploadProfilePhoto,
   uploadSinglePdf,
   uploadSingleSpreadsheet,
   uploadMixedMedia,
+  uploadCertificateTemplateBackground,
   handleMulterError
 };

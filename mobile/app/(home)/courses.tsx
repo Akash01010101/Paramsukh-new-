@@ -41,6 +41,20 @@ type PlanVisual = {
 
 const DEFAULT_PLAN_COLOR = '#64748B';
 
+type EnrichedCourse = Course & { dynamicPlanBadges: PlanVisual[] };
+
+type MembershipAccess = {
+  membershipId: string;
+  planSlug: string | null;
+  planTitle: string | null;
+  courseSelectionEnabled: boolean;
+  maxSelectable: number;
+  remaining: number;
+  used: number;
+  selectedCourseIds: string[];
+  eligibleCourseIds: string[];
+};
+
 const normalize = (value?: string | null) => String(value || '').trim().toLowerCase();
 
 const canonicalizePlanTag = (value: string, planAliases: Record<string, string>) => {
@@ -86,30 +100,6 @@ function getCategoryConfig(category?: string) {
   return CATEGORY_CONFIG[key] || { color: '#FFFFFF', bg: '#4F46E5', icon: 'layers', label: category };
 }
 
-/**
- * A course is LOCKED if:
- *  - It has at least one plan restriction (includedInPlans is not empty)
- *  - AND the user's current active plan is NOT in that list
- */
-function isCourseAccessible(
-  includedInPlans: string[] | undefined,
-  userPlans: string[] | undefined,
-  isActive: boolean,
-  planAliases: Record<string, string>,
-): boolean {
-  // No plan restriction → free/open to all
-  if (!includedInPlans || includedInPlans.length === 0) return true;
-  // User has no active plan → locked
-  if (!userPlans || userPlans.length === 0 || !isActive) return false;
-  // Check if user's plan is in the required list
-  const normalizedUserPlans = userPlans.map((plan) => canonicalizePlanTag(plan, planAliases));
-  const normalizedCoursePlans = includedInPlans.map((plan) => canonicalizePlanTag(plan, planAliases));
-
-  const accessible = normalizedCoursePlans.some((plan) => normalizedUserPlans.includes(plan));
-
-  return accessible;
-}
-
 /* ─── Screen ─────────────────────────────────────────────────────────── */
 export default function CoursesScreen() {
   const { colors } = useTheme();
@@ -152,7 +142,7 @@ export default function CoursesScreen() {
     gap: 6,
   },
   tabActive: {
-    backgroundColor: '#EAB308',
+    backgroundColor: colors.primary,
   },
   tabText: {
     fontSize: 14,
@@ -162,39 +152,72 @@ export default function CoursesScreen() {
   tabTextActive: {
     color: colors.surface,
   },
+  planSectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+    marginBottom: 12,
+  },
+  planSectionDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+  },
+  planSectionTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: colors.text,
+    flexShrink: 1,
+  },
+  planSectionCountPill: {
+    minWidth: 22,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceSecondary,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  planSectionCount: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: colors.textSecondary,
+  },
   creditsBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#F5F3FF',
+    backgroundColor: colors.surfaceSecondary,
     borderWidth: 1,
-    borderColor: '#DDD6FE',
+    borderColor: colors.border,
     borderRadius: 14,
     padding: 14,
     marginBottom: 20,
+    gap: 10,
   },
   creditsBannerLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
     flex: 1,
+    flexShrink: 1,
   },
-  creditsBannerText: { fontSize: 14, color: '#4C1D95' },
+  creditsBannerText: { fontSize: 14, color: colors.text, flex: 1, flexShrink: 1 },
   creditsBannerBold: { fontWeight: '700' },
-  creditsBannerLink: { fontSize: 13, fontWeight: '700', color: '#7C3AED' },
+  creditsBannerLink: { fontSize: 13, fontWeight: '700', color: colors.primary, flexShrink: 0 },
   creditsBannerDone: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    backgroundColor: '#ECFDF5',
+    backgroundColor: colors.surfaceSecondary,
     borderWidth: 1,
-    borderColor: '#A7F3D0',
+    borderColor: colors.border,
     borderRadius: 14,
     padding: 14,
     marginBottom: 20,
   },
-  creditsBannerDoneText: { fontSize: 14, color: '#065F46', flex: 1 },
-  creditsBannerDoneLink: { fontWeight: '700', color: '#059669', textDecorationLine: 'underline' },
+  creditsBannerDoneText: { fontSize: 14, color: colors.text, flex: 1 },
   card: {
     backgroundColor: colors.surface,
     borderRadius: 16,
@@ -331,12 +354,12 @@ export default function CoursesScreen() {
   },
 });
   const router = useRouter();
-  const { courses, fetchCourses, isLoading } = useCourseStore();
-  const { currentSubscription, fetchCurrentSubscription } = useMembershipStore();
+  const { courses, fetchCourses, isLoading, error: coursesError } = useCourseStore();
+  const { fetchCurrentSubscription } = useMembershipStore();
   const [planLookup, setPlanLookup] = useState<Record<string, PlanVisual>>({});
   const [planAliases, setPlanAliases] = useState<Record<string, string>>({});
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState<'free' | 'paid'>('free');
+  const [activeTab, setActiveTab] = useState<'all' | 'free' | 'paid'>('all');
   const bottomTabHeight = useBottomTabBarHeight();
   const [creditsLoading, setCreditsLoading] = useState(true);
   const [membershipCredits, setMembershipCredits] = useState<{
@@ -345,9 +368,11 @@ export default function CoursesScreen() {
     maxSelectable: number;
     enabled: boolean;
   } | null>(null);
-  const [eligibleCourseIds, setEligibleCourseIds] = useState<Set<string>>(new Set());
+  const [memberships, setMemberships] = useState<MembershipAccess[]>([]);
+  const [entitlementPlanSlugs, setEntitlementPlanSlugs] = useState<Set<string>>(new Set());
   const [selectedCourseIds, setSelectedCourseIds] = useState<Set<string>>(new Set());
   const [enrolledCourseIds, setEnrolledCourseIds] = useState<Set<string>>(new Set());
+  const [accessError, setAccessError] = useState<string | null>(null);
 
   const fetchEnrolledCourses = useCallback(async () => {
     try {
@@ -370,34 +395,37 @@ export default function CoursesScreen() {
     setCreditsLoading(true);
     try {
       const { data } = await apiClient.get('/membership/active');
-      if (data?.success && data?.hasActiveMembership && data?.courseSelection?.enabled) {
-        setMembershipCredits({
-          membershipId: data.membershipId,
-          remaining: data.courseSelection.remaining || 0,
-          maxSelectable: data.courseSelection.maxSelectable || 0,
+      setAccessError(null);
+      if (data?.success && data?.hasActiveMembership) {
+        const list: MembershipAccess[] = Array.isArray(data.memberships) ? data.memberships : [];
+        setMemberships(list);
+
+        setSelectedCourseIds(
+          new Set((data.selectedCourseIds || []).map((id: any) => String(id))),
+        );
+        setEntitlementPlanSlugs(
+          new Set((data.entitlementPlanSlugs || []).map((slug: string) => normalize(slug))),
+        );
+
+        // Banner reflects the first credit-selection membership, preferring one with credits left.
+        const primary = list.find((m) => m.courseSelectionEnabled && (m.remaining || 0) > 0)
+          || list.find((m) => m.courseSelectionEnabled)
+          || null;
+        setMembershipCredits(primary ? {
+          membershipId: primary.membershipId,
+          remaining: primary.remaining || 0,
+          maxSelectable: primary.maxSelectable || 0,
           enabled: true,
-        });
-        const eligibleRes = await apiClient.get(`/membership/${data.membershipId}/eligible-courses`);
-        if (eligibleRes.data?.success && eligibleRes.data?.courses) {
-          setEligibleCourseIds(new Set(
-            eligibleRes.data.courses.map((c: any) => String(c._id))
-          ));
-        }
-        const selRes = await apiClient.get(`/membership/${data.membershipId}/selection-status`);
-        if (selRes.data?.success && selRes.data?.selectedCourseIds) {
-          setSelectedCourseIds(new Set(
-            selRes.data.selectedCourseIds.map((id: any) => String(id))
-          ));
-        }
+        } : null);
       } else {
+        setMemberships([]);
         setMembershipCredits(null);
-        setEligibleCourseIds(new Set());
         setSelectedCourseIds(new Set());
+        setEntitlementPlanSlugs(new Set());
       }
     } catch {
-      setMembershipCredits(null);
-      setEligibleCourseIds(new Set());
-      setSelectedCourseIds(new Set());
+      // Keep the previous entitlement state; never turn a paid member into a paywall.
+      setAccessError('Could not verify membership access. Pull to refresh.');
     } finally {
       setCreditsLoading(false);
     }
@@ -472,18 +500,15 @@ export default function CoursesScreen() {
     }, [fetchCurrentSubscription, fetchMembershipCredits, fetchEnrolledCourses])
   );
 
-  const userPlan = currentSubscription?.plan;
-  const isActive = currentSubscription?.status === 'active';
-  const effectivePlans = useMemo(() => {
-    const plans = [
-      ...(currentSubscription?.effectivePlans || []),
-      ...(userPlan ? [userPlan] : []),
-    ]
-      .map((plan) => normalize(plan))
-      .filter(Boolean);
-
-    return Array.from(new Set(plans));
-  }, [currentSubscription?.effectivePlans, userPlan]);
+  // Find any active credit-selection membership that can unlock this course.
+  const findUnlockMembershipForCourse = useCallback(
+    (courseId: string) => memberships.find((m) =>
+      m.courseSelectionEnabled
+      && (m.remaining || 0) > 0
+      && (m.eligibleCourseIds || []).some((id) => String(id) === courseId),
+    ) || null,
+    [memberships],
+  );
 
   const navigateToCourseDetail = (module: Course) => {
     router.push({
@@ -501,10 +526,11 @@ export default function CoursesScreen() {
   const handleCardPress = (module: Course, locked: boolean) => {
     if (locked) {
       const courseIdStr = String(module._id);
-      const isEligible = membershipCredits?.enabled && eligibleCourseIds.has(courseIdStr);
-      const hasCredits = membershipCredits?.enabled && (membershipCredits?.remaining || 0) > 0;
+      // Any active credit-selection membership that still has credits and includes
+      // this course can unlock it — not just the newest membership.
+      const unlockMembership = findUnlockMembershipForCourse(courseIdStr);
 
-      if (isEligible && hasCredits) {
+      if (unlockMembership) {
         Alert.alert(
           'Unlock Course',
           `Would you like to use 1 credit to unlock "${module.title}", or preview the course details & free intro first?`,
@@ -514,18 +540,29 @@ export default function CoursesScreen() {
               text: 'Unlock with Credit',
               onPress: async () => {
                 try {
-                  const res = await apiClient.post(`/membership/${membershipCredits!.membershipId}/select-course`, {
+                  const res = await apiClient.post(`/membership/${unlockMembership.membershipId}/select-course`, {
                     courseId: courseIdStr,
                   });
                   if (res.data?.success) {
                     setSelectedCourseIds((prev) => new Set(prev).add(courseIdStr));
+                    setMemberships((prev) => prev.map((m) => m.membershipId === unlockMembership.membershipId
+                      ? {
+                        ...m,
+                        remaining: Math.max(0, (m.remaining || 0) - 1),
+                        selectedCourseIds: [...(m.selectedCourseIds || []), courseIdStr],
+                      }
+                      : m));
                     setMembershipCredits((prev) => prev ? {
                       ...prev,
-                      remaining: prev.remaining - 1,
+                      remaining: Math.max(0, prev.remaining - 1),
                     } : null);
                     Alert.alert('Success', `"${module.title}" is now unlocked!`);
+                    fetchMembershipCredits();
                   } else if (res.data?.reason === 'already_enrolled') {
                     setSelectedCourseIds((prev) => new Set(prev).add(courseIdStr));
+                    fetchMembershipCredits();
+                  } else {
+                    Alert.alert('Could not unlock', res.data?.message || 'Please refresh and try again.');
                   }
                 } catch (err: any) {
                   if (err?.response?.data?.reason === 'already_enrolled') {
@@ -552,6 +589,23 @@ export default function CoursesScreen() {
     [courses, planLookup, planAliases]
   );
 
+  // Whether a course is already accessible (free, entitlement-covered, or unlocked
+  // with credits). Used to float purchased/unlocked courses to the top of each section.
+  const isCourseAccessible = useCallback(
+    (course: EnrichedCourse) => {
+      const courseIdStr = String(course._id);
+      if (enrolledCourseIds.has(courseIdStr)) return true;
+      const isIndividualPaid = !!(course.allowIndividualPurchase && (course.price || 0) > 0);
+      const includedPlans = course.includedInPlans || [];
+      if (includedPlans.length === 0) return !isIndividualPaid;
+      const isEntitlementCovered = includedPlans.some((tag) =>
+        entitlementPlanSlugs.has(canonicalizePlanTag(tag, planAliases)),
+      );
+      return isEntitlementCovered || selectedCourseIds.has(courseIdStr);
+    },
+    [enrolledCourseIds, entitlementPlanSlugs, selectedCourseIds, planAliases],
+  );
+
   const { freeCourses, paidCourses } = useMemo(() => {
     const free: typeof enrichedCourses = [];
     const paid: typeof enrichedCourses = [];
@@ -564,10 +618,234 @@ export default function CoursesScreen() {
         paid.push(course);
       }
     });
-    return { freeCourses: free, paidCourses: paid };
-  }, [enrichedCourses]);
+    // Purchased/unlocked courses first, locked courses last (stable order otherwise).
+    const accessibleFirst = (list: typeof enrichedCourses) =>
+      [...list].sort(
+        (a, b) => Number(isCourseAccessible(b)) - Number(isCourseAccessible(a)),
+      );
+    return { freeCourses: accessibleFirst(free), paidCourses: accessibleFirst(paid) };
+  }, [enrichedCourses, isCourseAccessible]);
 
-  const displayCourses = activeTab === 'free' ? freeCourses : paidCourses;
+  // Group paid courses into sections — one per membership plan, plus an "Other" catch-all.
+  // A course tagged with several plans is shown only ONCE, assigned to a plan the user
+  // has access to (else the highest tier that includes it).
+  const paidSections = useMemo(() => {
+    const planOrder = Object.keys(planLookup);
+    const ownedSlugs = new Set<string>([
+      ...entitlementPlanSlugs,
+      ...memberships.map((m) => normalize(m.planSlug)),
+    ]);
+
+    const assignment = new Map<string, string>();
+    paidCourses.forEach((course) => {
+      const candidates = (course.includedInPlans || [])
+        .map((tag) => canonicalizePlanTag(tag, planAliases))
+        .filter((slug) => Boolean(planLookup[slug]));
+
+      if (candidates.length === 0) {
+        assignment.set(String(course._id), '__other__');
+        return;
+      }
+
+      const ownedCandidates = candidates.filter((slug) => ownedSlugs.has(slug));
+      const pool = ownedCandidates.length > 0 ? ownedCandidates : candidates;
+      const chosen = pool.reduce((best, slug) =>
+        planOrder.indexOf(slug) > planOrder.indexOf(best) ? slug : best,
+      );
+      assignment.set(String(course._id), chosen);
+    });
+
+    const sections: { key: string; title: string; color: string; courses: EnrichedCourse[] }[] = [];
+
+    planOrder.forEach((slug) => {
+      const coursesForPlan = paidCourses.filter(
+        (course) => assignment.get(String(course._id)) === slug,
+      );
+      if (coursesForPlan.length > 0) {
+        const visual = planLookup[slug];
+        sections.push({
+          key: slug,
+          title: visual.label,
+          color: visual.color,
+          courses: coursesForPlan,
+        });
+      }
+    });
+
+    const otherCourses = paidCourses.filter(
+      (course) => assignment.get(String(course._id)) === '__other__',
+    );
+    if (otherCourses.length > 0) {
+      sections.push({
+        key: '__other__',
+        title: 'Other Plans',
+        color: DEFAULT_PLAN_COLOR,
+        courses: otherCourses,
+      });
+    }
+
+    return sections;
+  }, [paidCourses, planLookup, planAliases, entitlementPlanSlugs, memberships]);
+
+  const renderSectionHeader = (label: string, count: number, color?: string) => (
+    <View style={styles.planSectionHeader}>
+      <View style={[styles.planSectionDot, { backgroundColor: color || colors.textSecondary }]} />
+      <Text style={styles.planSectionTitle} numberOfLines={1}>{label}</Text>
+      <View style={styles.planSectionCountPill}>
+        <Text style={styles.planSectionCount}>{count}</Text>
+      </View>
+    </View>
+  );
+
+  const renderCourseCard = (course: EnrichedCourse) => {
+    // Don't render access state until credits have loaded — avoids
+    // a flash where all paid courses appear unlocked.
+    if (creditsLoading && course.includedInPlans && course.includedInPlans.length > 0) {
+      return (
+        <View key={course._id} style={[styles.card, { opacity: 0.5 }]}>
+          <View style={[styles.imageContainer, { justifyContent: 'center', alignItems: 'center' }]}>
+            <ActivityIndicator size="small" color={colors.primary} />
+          </View>
+        </View>
+      );
+    }
+
+    const includedPlans = course.includedInPlans || [];
+    const isIndividualPaid = !!(course.allowIndividualPurchase && (course.price || 0) > 0);
+    const isPaidCourse = includedPlans.length > 0 || isIndividualPaid;
+    const courseIdStr = String(course._id);
+    const isDirectlyEnrolled = enrolledCourseIds.has(courseIdStr);
+    // A course is unlocked when it is free, directly enrolled (e.g. individual purchase),
+    // granted by an entitlement plan, or unlocked with credits in ANY of the user's active memberships.
+    const isEntitlementCovered = includedPlans.some((tag) =>
+      entitlementPlanSlugs.has(canonicalizePlanTag(tag, planAliases)),
+    );
+    const isCreditUnlocked = selectedCourseIds.has(courseIdStr);
+    const accessible = !isPaidCourse || isDirectlyEnrolled || isEntitlementCovered || isCreditUnlocked;
+    const locked = !accessible;
+    const categoryConfig = getCategoryConfig(course.category);
+
+    return (
+      <TouchableOpacity
+        key={course._id}
+        style={[styles.card, locked && styles.cardLocked]}
+        onPress={() => handleCardPress(course, locked)}
+        activeOpacity={0.7}
+      >
+        {/* Course Image */}
+        <View style={styles.imageContainer}>
+          {course.thumbnailUrl ? (
+            <Image
+              source={{ uri: course.thumbnailUrl }}
+              style={styles.courseImage}
+              resizeMode="cover"
+            />
+          ) : (
+            <View style={[styles.imagePlaceholder, { backgroundColor: course.color || '#4F46E5' }]}>
+              <Ionicons name="book" size={48} color={colors.surface} />
+            </View>
+          )}
+
+          {/* Category Badge */}
+          {categoryConfig && (
+            <View style={[styles.categoryBadge, { backgroundColor: categoryConfig.bg }]}>
+              <Ionicons name={categoryConfig.icon as any} size={12} color={categoryConfig.color} />
+              <Text style={[styles.categoryText, { color: categoryConfig.color }]}>
+                {categoryConfig.label}
+              </Text>
+            </View>
+          )}
+
+          {/* Lock / Unlock Overlay */}
+          {(() => {
+            const courseIdStr = String(course._id);
+            const isAlreadyUnlocked = selectedCourseIds.has(courseIdStr);
+            const canUnlock = !!findUnlockMembershipForCourse(courseIdStr);
+
+            if (locked && canUnlock) {
+              return (
+                <View style={styles.unlockOverlay}>
+                  <Ionicons name="lock-open-outline" size={20} color={colors.surface} />
+                  <Text style={styles.unlockOverlayText}>Unlock Course</Text>
+                </View>
+              );
+            }
+
+            if (locked) {
+              return (
+                <View style={styles.lockOverlay}>
+                  <Ionicons name="lock-closed" size={32} color={colors.surface} />
+                </View>
+              );
+            }
+
+            if (isAlreadyUnlocked) {
+              return (
+                <View style={styles.enrolledOverlay}>
+                  <Ionicons name="checkmark-circle" size={24} color={colors.surface} />
+                  <Text style={styles.enrolledOverlayText}>Enrolled</Text>
+                </View>
+              );
+            }
+
+            return null;
+          })()}
+        </View>
+
+        {/* Course Info */}
+        <View style={styles.courseInfo}>
+          <Text style={styles.courseTitle} numberOfLines={2}>
+            {course.title}
+          </Text>
+          <Text style={styles.courseDescription} numberOfLines={2}>
+            {course.description}
+          </Text>
+
+          {/* Plan, Intro & Price Badges */}
+          {(course.dynamicPlanBadges?.length > 0 || course.introVideoUrl || (course.allowIndividualPurchase && (course.price || 0) > 0)) && (
+            <View style={styles.badgeContainer}>
+              {course.introVideoUrl ? (
+                <View style={[styles.planBadge, { backgroundColor: '#DCFCE7' }]}>
+                  <Text style={[styles.planBadgeText, { color: '#15803D' }]}>
+                    Free Intro
+                  </Text>
+                </View>
+              ) : null}
+              {course.allowIndividualPurchase && (course.price || 0) > 0 ? (
+                <View style={[styles.planBadge, { backgroundColor: '#FEF3C7' }]}>
+                  <Text style={[styles.planBadgeText, { color: '#B45309' }]}>
+                    Buy ₹{Number(course.price).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              ) : null}
+              {course.dynamicPlanBadges?.map((plan) => (
+                <View
+                  key={plan.slug}
+                  style={[styles.planBadge, { backgroundColor: `${plan.color}20` }]}
+                >
+                  <Text style={[styles.planBadgeText, { color: plan.color }]}>
+                    {plan.label}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+
+          {/* Course Stats */}
+          <View style={styles.statsRow}>
+            <View style={styles.statItem}>
+              <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
+              <Text style={styles.statText}>{course.duration}</Text>
+            </View>
+            <View style={styles.statItem}>
+              <Ionicons name="play-circle-outline" size={16} color={colors.textSecondary} />
+              <Text style={styles.statText}>{course.totalVideos || 0} videos</Text>
+            </View>
+          </View>
+        </View>
+      </TouchableOpacity>
+    );
+  };
 
   return (
     <View style={styles.container}>
@@ -576,10 +854,18 @@ export default function CoursesScreen() {
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: bottomTabHeight }}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#EAB308']} />
+          <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} tintColor={colors.primary} />
         }
       >
         <View style={styles.scrollContent}>
+          {accessError && (
+            <TouchableOpacity
+              onPress={fetchMembershipCredits}
+              style={{ marginHorizontal: 16, marginBottom: 12, padding: 12, borderRadius: 12, backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#FDE68A' }}
+            >
+              <Text style={{ color: '#92400E', fontWeight: '600' }}>{accessError} Tap to retry.</Text>
+            </TouchableOpacity>
+          )}
           {/* Section Header */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Courses</Text>
@@ -588,8 +874,22 @@ export default function CoursesScreen() {
             </Text>
           </View>
 
-          {/* Free / Paid Tabs */}
+          {/* All / Free / Paid Tabs */}
           <View style={styles.tabContainer}>
+            <TouchableOpacity
+              style={[styles.tab, activeTab === 'all' && styles.tabActive]}
+              onPress={() => setActiveTab('all')}
+              activeOpacity={0.7}
+            >
+              <Ionicons
+                name={activeTab === 'all' ? 'apps' : 'apps-outline'}
+                size={16}
+                color={activeTab === 'all' ? colors.surface : colors.textSecondary}
+              />
+              <Text style={[styles.tabText, activeTab === 'all' && styles.tabTextActive]}>
+                All
+              </Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={[styles.tab, activeTab === 'free' && styles.tabActive]}
               onPress={() => setActiveTab('free')}
@@ -644,203 +944,76 @@ export default function CoursesScreen() {
               </TouchableOpacity>
             ) : (
               <View style={styles.creditsBannerDone}>
-                <Ionicons name="checkmark-circle" size={20} color="#065F46" />
+                <Ionicons name="checkmark-circle" size={20} color={colors.success} />
                 <Text style={styles.creditsBannerDoneText}>
-                  All {membershipCredits.maxSelectable} courses selected — <Text style={styles.creditsBannerDoneLink} onPress={() => router.push({
-                    pathname: '/(home)/choose-courses',
-                    params: {
-                      membershipId: membershipCredits.membershipId,
-                      maxSelectable: String(membershipCredits.maxSelectable),
-                    },
-                  })}>Manage selections</Text>
+                  All {membershipCredits.maxSelectable} courses selected
                 </Text>
               </View>
             )
           )}
 
           {isLoading ? (
-            <ActivityIndicator size="large" color="#EAB308" style={{ marginTop: 20 }} />
+            <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 20 }} />
+          ) : coursesError && courses.length === 0 ? (
+            <View style={styles.emptyState}>
+              <Ionicons name="alert-circle-outline" size={64} color="#DC2626" />
+              <Text style={styles.emptyTitle}>Could not load courses</Text>
+              <Text style={styles.emptySubtitle}>{coursesError}</Text>
+              <TouchableOpacity onPress={() => fetchCourses()} style={{ marginTop: 12, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.primary }}>
+                <Text style={{ color: '#fff', fontWeight: '700' }}>Retry</Text>
+              </TouchableOpacity>
+            </View>
           ) : enrichedCourses.length === 0 ? (
             <View style={styles.emptyState}>
               <Ionicons name="book-outline" size={64} color={colors.border} />
               <Text style={styles.emptyTitle}>No courses available</Text>
               <Text style={styles.emptySubtitle}>Check back soon for new content</Text>
             </View>
-          ) : displayCourses.length === 0 ? (
-            <View style={styles.emptyState}>
-              <Ionicons
-                name={activeTab === 'free' ? 'lock-open-outline' : 'lock-closed-outline'}
-                size={64}
-                color={colors.border}
-              />
-              <Text style={styles.emptyTitle}>
-                No {activeTab === 'free' ? 'free' : 'paid'} courses
-              </Text>
-              <Text style={styles.emptySubtitle}>
-                {activeTab === 'free'
-                  ? 'Check back soon for free content'
-                  : 'Explore membership plans to access paid courses'}
-              </Text>
-            </View>
+          ) : activeTab === 'free' ? (
+            freeCourses.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Ionicons name="lock-open-outline" size={64} color={colors.border} />
+                <Text style={styles.emptyTitle}>No free courses</Text>
+                <Text style={styles.emptySubtitle}>Check back soon for free content</Text>
+              </View>
+            ) : (
+              <>
+                {renderSectionHeader('Free Courses', freeCourses.length, '#22C55E')}
+                {freeCourses.map(renderCourseCard)}
+              </>
+            )
+          ) : activeTab === 'paid' ? (
+            paidSections.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Ionicons name="lock-closed-outline" size={64} color={colors.border} />
+                <Text style={styles.emptyTitle}>No paid courses</Text>
+                <Text style={styles.emptySubtitle}>Explore membership plans to access paid courses</Text>
+              </View>
+            ) : (
+              <>
+                {paidSections.map((section) => (
+                  <View key={section.key}>
+                    {renderSectionHeader(section.title, section.courses.length, section.color)}
+                    {section.courses.map(renderCourseCard)}
+                  </View>
+                ))}
+              </>
+            )
           ) : (
-            displayCourses.map((course) => {
-              // Don't render access state until credits have loaded — avoids
-              // a flash where all paid courses appear unlocked.
-              if (creditsLoading && course.includedInPlans && course.includedInPlans.length > 0) {
-                return (
-                  <View key={course._id} style={[styles.card, { opacity: 0.5 }]}>
-                    <View style={[styles.imageContainer, { justifyContent: 'center', alignItems: 'center' }]}>
-                      <ActivityIndicator size="small" color="#EAB308" />
-                    </View>
-                  </View>
-                );
-              }
-
-              const courseIdStr = String(course._id);
-              const isDirectlyEnrolled = enrolledCourseIds.has(courseIdStr);
-              const isIndividualPaid = !!(course.allowIndividualPurchase && (course.price || 0) > 0);
-              const hasPlans = !!(course.includedInPlans && course.includedInPlans.length > 0);
-              const accessible = isDirectlyEnrolled || (hasPlans
-                ? isCourseAccessible(
-                    course.includedInPlans,
-                    effectivePlans,
-                    isActive,
-                    planAliases
-                  )
-                : !isIndividualPaid);
-              const isPaidCourse = hasPlans || isIndividualPaid;
-              const needsCreditSelection = !!(membershipCredits?.enabled && hasPlans && !isDirectlyEnrolled);
-              const isCreditUnlocked = needsCreditSelection
-                ? selectedCourseIds.has(courseIdStr)
-                : true;
-              const locked = !isDirectlyEnrolled && (!accessible || (needsCreditSelection && !isCreditUnlocked));
-              const categoryConfig = getCategoryConfig(course.category);
-
-              return (
-                <TouchableOpacity
-                  key={course._id}
-                  style={[
-                    styles.card,
-                    locked && styles.cardLocked,
-                  ]}
-                  onPress={() => handleCardPress(course, locked)}
-                  activeOpacity={0.7}
-                >
-                  {/* Course Image */}
-                  <View style={styles.imageContainer}>
-                    {course.thumbnailUrl ? (
-                      <Image
-                        source={{ uri: course.thumbnailUrl }}
-                        style={styles.courseImage}
-                        resizeMode="cover"
-                      />
-                    ) : (
-                      <View style={[styles.imagePlaceholder, { backgroundColor: course.color || '#4F46E5' }]}>
-                        <Ionicons name="book" size={48} color={colors.surface} />
-                      </View>
-                    )}
-
-                    {/* Category Badge */}
-                    {categoryConfig && (
-                      <View style={[styles.categoryBadge, { backgroundColor: categoryConfig.bg }]}>
-                        <Ionicons name={categoryConfig.icon as any} size={12} color={categoryConfig.color} />
-                        <Text style={[styles.categoryText, { color: categoryConfig.color }]}>
-                          {categoryConfig.label}
-                        </Text>
-                      </View>
-                    )}
-
-                    {/* Lock / Unlock Overlay */}
-                    {(() => {
-                      const courseIdStr = String(course._id);
-                      const isAlreadyUnlocked = membershipCredits?.enabled && selectedCourseIds.has(courseIdStr);
-                      const isEligible = membershipCredits?.enabled && eligibleCourseIds.has(courseIdStr);
-                      const hasCredits = membershipCredits?.enabled && (membershipCredits?.remaining || 0) > 0;
-
-                      if (locked && isEligible && hasCredits) {
-                        return (
-                          <View style={styles.unlockOverlay}>
-                            <Ionicons name="lock-open-outline" size={20} color={colors.surface} />
-                            <Text style={styles.unlockOverlayText}>Unlock Course</Text>
-                          </View>
-                        );
-                      }
-
-                      if (locked) {
-                        return (
-                          <View style={styles.lockOverlay}>
-                            <Ionicons name="lock-closed" size={32} color={colors.surface} />
-                          </View>
-                        );
-                      }
-
-                      if (isAlreadyUnlocked) {
-                        return (
-                          <View style={styles.enrolledOverlay}>
-                            <Ionicons name="checkmark-circle" size={24} color={colors.surface} />
-                            <Text style={styles.enrolledOverlayText}>Enrolled</Text>
-                          </View>
-                        );
-                      }
-
-                      return null;
-                    })()}
-                  </View>
-
-                  {/* Course Info */}
-                  <View style={styles.courseInfo}>
-                    <Text style={styles.courseTitle} numberOfLines={2}>
-                      {course.title}
-                    </Text>
-                    <Text style={styles.courseDescription} numberOfLines={2}>
-                      {course.description}
-                    </Text>
-
-                    {/* Plan, Intro & Price Badges */}
-                    {(course.dynamicPlanBadges?.length > 0 || course.introVideoUrl || (course.allowIndividualPurchase && (course.price || 0) > 0)) && (
-                      <View style={styles.badgeContainer}>
-                        {course.introVideoUrl ? (
-                          <View style={[styles.planBadge, { backgroundColor: '#DCFCE7' }]}>
-                            <Text style={[styles.planBadgeText, { color: '#15803D' }]}>
-                              Free Intro
-                            </Text>
-                          </View>
-                        ) : null}
-                        {course.allowIndividualPurchase && (course.price || 0) > 0 ? (
-                          <View style={[styles.planBadge, { backgroundColor: '#FEF3C7' }]}>
-                            <Text style={[styles.planBadgeText, { color: '#B45309' }]}>
-                              Buy ₹{Number(course.price).toLocaleString('en-IN')}
-                            </Text>
-                          </View>
-                        ) : null}
-                        {course.dynamicPlanBadges?.map((plan) => (
-                          <View
-                            key={plan.slug}
-                            style={[styles.planBadge, { backgroundColor: `${plan.color}20` }]}
-                          >
-                            <Text style={[styles.planBadgeText, { color: plan.color }]}>
-                              {plan.label}
-                            </Text>
-                          </View>
-                        ))}
-                      </View>
-                    )}
-
-                    {/* Course Stats */}
-                    <View style={styles.statsRow}>
-                      <View style={styles.statItem}>
-                        <Ionicons name="time-outline" size={16} color={colors.textSecondary} />
-                        <Text style={styles.statText}>{course.duration}</Text>
-                      </View>
-                      <View style={styles.statItem}>
-                        <Ionicons name="play-circle-outline" size={16} color={colors.textSecondary} />
-                        <Text style={styles.statText}>{course.totalVideos || 0} videos</Text>
-                      </View>
-                    </View>
-                  </View>
-                </TouchableOpacity>
-              );
-            })
+            <>
+              {freeCourses.length > 0 && (
+                <View>
+                  {renderSectionHeader('Free Courses', freeCourses.length, '#22C55E')}
+                  {freeCourses.map(renderCourseCard)}
+                </View>
+              )}
+              {paidSections.map((section) => (
+                <View key={section.key}>
+                  {renderSectionHeader(section.title, section.courses.length, section.color)}
+                  {section.courses.map(renderCourseCard)}
+                </View>
+              ))}
+            </>
           )}
         </View>
       </ScrollView>

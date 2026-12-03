@@ -42,7 +42,7 @@ interface CourseModalProps {
 }
 
 export default function CourseModal({ isOpen, onClose, course, onSuccess }: CourseModalProps) {
-    const [formData, setFormData] = useState<any>({
+    const [formData, setFormData] = useState<any>({ // Temporarily any to avoid strict type mismatch during refactor if needed, or update interface properly
         title: '',
         description: '',
         shortDescription: '',
@@ -50,8 +50,8 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
         thumbnailUrl: '',
         bannerUrl: '',
         introVideoUrl: '',
-        duration: '',
-        category: '',
+        duration: '', // Changed to string for input
+        category: '', // Added category
         tags: [],
         status: 'draft',
         includedInPlans: [],
@@ -67,6 +67,7 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
     const submitLockRef = useRef(false);
     const [membershipPlans, setMembershipPlans] = useState<MembershipPlan[]>([]);
     const [loadingPlans, setLoadingPlans] = useState(true);
+    const [plansError, setPlansError] = useState<string | null>(null);
 
     useEffect(() => {
         const fetchPlans = async () => {
@@ -75,13 +76,20 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                 if (response.data.success) {
                     setMembershipPlans(response.data.data.filter((p: any) => p.status !== 'archived'));
                 }
-            } catch (error) {
+            } catch (error: any) {
                 console.error('Error fetching plans:', error);
+                setPlansError(
+                    error.response?.status === 403
+                        ? 'You need the manage_users permission to view membership plans.'
+                        : 'Failed to load membership plans.'
+                );
             } finally {
                 setLoadingPlans(false);
             }
         };
         if (isOpen) {
+            setLoadingPlans(true);
+            setPlansError(null);
             fetchPlans();
         }
     }, [isOpen]);
@@ -144,12 +152,6 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
             const allowIndividualPurchase = !isFreeCourse && formData.allowIndividualPurchase === true;
             const coursePrice = allowIndividualPurchase ? Number(formData.price || 0) : 0;
 
-            if (!isFreeCourse && selectedPlanSlugs.length === 0 && !allowIndividualPurchase) {
-                toast.error('Select at least one membership plan, enable standalone purchase, or mark the course as free.');
-                setLoading(false);
-                submitLockRef.current = false;
-                return;
-            }
             if (allowIndividualPurchase && coursePrice <= 0) {
                 toast.error('Enter a valid price greater than 0 for standalone course purchase.');
                 setLoading(false);
@@ -166,13 +168,22 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
             }
 
             const payload = {
-                ...formData,
+                title: String(formData.title || '').trim(),
+                description: String(formData.description || '').trim(),
+                shortDescription: String(formData.shortDescription || '').trim() || undefined,
+                color: formData.color,
+                thumbnailUrl: formData.thumbnailUrl || null,
+                bannerUrl: formData.bannerUrl || null,
+                introVideoUrl: formData.introVideoUrl?.trim() || null,
+                duration: String(formData.duration || '').trim(),
                 category: normalizedCategory,
+                tags: tagsInput.split(',').map(tag => tag.trim()).filter(tag => tag !== ''),
+                status: formData.status || 'draft',
                 includedInPlans: isFreeCourse ? [] : selectedPlanSlugs,
                 allowIndividualPurchase,
                 price: coursePrice,
-                introVideoUrl: formData.introVideoUrl?.trim() || null,
-                tags: tagsInput.split(',').map(tag => tag.trim()).filter(tag => tag !== '')
+                currencyCode: formData.currencyCode || 'INR',
+                strictVideoOrder: formData.strictVideoOrder === true,
             };
 
             if (course?._id) {
@@ -227,12 +238,14 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
         try {
             const response = await apiClient.post(`/api/upload/course-media?type=${type}`, formData);
 
-            if (response.data.success) {
+            if (response.data.success && response.data.data?.url) {
                 setFormData((prev: Course) => ({
                     ...prev,
                     [fieldName]: response.data.data.url
                 }));
                 toast.success('Image uploaded successfully!', { id: toastId });
+            } else {
+                toast.error(response.data?.message || 'Upload failed', { id: toastId });
             }
         } catch (error: any) {
             console.error('Upload error:', error);
@@ -396,36 +409,31 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                         </label>
                     </div>
 
-                    {/* Membership Access */}
-                    <div>
-                        <label className="block text-sm font-medium text-secondary mb-2">
+                    {/* Membership & Purchase Access */}
+                    <div className="space-y-4">
+                        <label className="block text-sm font-medium text-secondary">
                             Course Access Settings
                         </label>
 
-                        {/* Free Course Toggle */}
-                        <div className="flex items-center gap-3 mb-4 p-4 bg-green-50 border border-green-200 rounded-lg">
+                        <label className="flex items-center gap-2.5 p-3 bg-emerald-50 border border-emerald-200 rounded-lg cursor-pointer">
                             <input
                                 type="checkbox"
-                                id="isFreeCourse"
                                 checked={formData.isFreeCourse === true}
-                                onChange={() => {
+                                onChange={(e) => {
+                                    const checked = e.target.checked;
                                     setFormData((prev: any) => ({
                                         ...prev,
-                                        isFreeCourse: !prev.isFreeCourse,
-                                        includedInPlans: !prev.isFreeCourse ? [] : prev.includedInPlans,
+                                        isFreeCourse: checked,
+                                        ...(checked ? { includedInPlans: [], allowIndividualPurchase: false, price: 0 } : {})
                                     }));
                                 }}
-                                className="w-5 h-5 rounded border-gray-300 text-green-600 focus:ring-green-500 cursor-pointer"
+                                className="w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
                             />
                             <div>
-                                <label htmlFor="isFreeCourse" className="text-sm font-semibold text-green-800 cursor-pointer select-none">
-                                    Free Course — Available to all users without membership
-                                </label>
-                                <p className="text-xs text-green-700 mt-1">
-                                    Anyone can enroll in this course. No payment or membership plan required.
-                                </p>
+                                <span className="text-sm font-semibold text-emerald-900">Free Course (All Users)</span>
+                                <p className="text-xs text-emerald-700">Anyone can access this course without a membership or purchase.</p>
                             </div>
-                        </div>
+                        </label>
 
                         {!formData.isFreeCourse && (
                             <div className="space-y-4">
@@ -466,10 +474,14 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
 
                                 <div>
                                     <label className="block text-sm font-medium text-secondary mb-2">
-                                        Included in Membership Plans (Optional if standalone purchase enabled)
+                                        Restricted Plan Access (Auto-Enroll)
                                     </label>
                                     {loadingPlans ? (
                                         <p className="text-sm text-gray-500">Loading plans...</p>
+                                    ) : plansError ? (
+                                        <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 p-4 rounded-lg text-sm">
+                                            {plansError} You can still edit the other fields; plan access is unchanged.
+                                        </div>
                                     ) : membershipPlans.length === 0 ? (
                                         <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 p-4 rounded-lg text-sm">
                                             No plans exist. Please ask the admin to create a membership plan first.
@@ -490,7 +502,7 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                                         </div>
                                     )}
                                     <p className="text-xs text-gray-500 mt-1">
-                                        Users on these plans can unlock this course via their membership (in addition to or instead of standalone purchase).
+                                        Users on these plans will be automatically enrolled in this course upon purchase (leave plans unchecked if using standalone purchase or Free).
                                     </p>
                                 </div>
                             </div>
@@ -584,7 +596,6 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                                         onChange={handleChange}
                                         className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none text-sm text-black"
                                         placeholder="https://example.com/image.jpg"
-                                        required
                                     />
                                 </div>
                                 <div className="relative">
@@ -602,6 +613,7 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                                         Upload Image
                                     </button>
                                 </div>
+                                <p className="text-xs text-gray-400 mt-1">Recommended: 800 × 450 px (16:9 ratio)</p>
                             </div>
                         </div>
                     </div>
@@ -645,7 +657,6 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                                         onChange={handleChange}
                                         className="w-full px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none text-sm text-black"
                                         placeholder="https://example.com/banner.jpg"
-                                        required
                                     />
                                 </div>
                                 <div className="relative">
@@ -663,6 +674,7 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                                         Upload Image
                                     </button>
                                 </div>
+                                <p className="text-xs text-gray-400 mt-1">Recommended: 1600 × 400 px (4:1 ratio)</p>
                             </div>
                         </div>
                     </div>

@@ -18,6 +18,10 @@ import {
   deleteNotificationAdmin,
   markNotificationReadAdmin
 } from '../../controller/notifications/admin.notifications.controller.js';
+import {
+  triggerDailyMotivationQuotes,
+  getNotificationAutomationStatus
+} from '../../controller/notifications/automation.notifications.controller.js';
 
 const router = express.Router();
 
@@ -32,6 +36,10 @@ router.post('/broadcast', adminAuth, requireAdminOperation('notifications', 'cre
 router.post('/send', adminAuth, requireAdminOperation('notifications', 'create'), sendSectionNotification);
 router.delete('/:id/admin', adminAuth, requireAdminOperation('notifications', 'delete'), deleteNotificationAdmin);
 router.patch('/:id/read/admin', adminAuth, requireAdminOperation('notifications', 'edit'), markNotificationReadAdmin);
+
+// Notification automation
+router.get('/automation/status', adminAuth, requireAdminOperation('notifications', 'view'), getNotificationAutomationStatus);
+router.post('/automation/daily-quote', adminAuth, requireAdminOperation('notifications', 'create'), triggerDailyMotivationQuotes);
 
 // ========================================
 // Protected User Routes

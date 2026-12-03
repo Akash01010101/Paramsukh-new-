@@ -127,7 +127,7 @@ export default function DevicesScreen() {
       if (diffMins < 1) return 'Active now';
       if (diffMins < 60) return `Active ${diffMins}m ago`;
       if (diffHours < 24) return `Active ${diffHours}h ago`;
-      return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true });
     } catch (e) {
       return 'Unknown';
     }
@@ -139,22 +139,22 @@ export default function DevicesScreen() {
 
   if (loading) {
     return (
-      <SafeAreaView style={{ flex: 1, backgroundColor: 'colors.background' }}>
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
         <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-          <ActivityIndicator size="large" color="#3B82F6" />
+          <ActivityIndicator size="large" color={colors.primary} />
         </View>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: 'colors.background' }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
       {/* Header */}
-      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, backgroundColor: 'colors.surface', borderBottomWidth: 1, borderBottomColor: 'colors.border' }}>
-        <TouchableOpacity onPress={navigateBack} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: 'colors.surfaceSecondary', justifyContent: 'center', alignItems: 'center' }}>
-          <Ionicons name="arrow-back" size={24} color="colors.text" />
+      <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 16, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border }}>
+        <TouchableOpacity onPress={navigateBack} style={{ width: 40, height: 40, borderRadius: 20, backgroundColor: colors.surfaceSecondary, justifyContent: 'center', alignItems: 'center' }}>
+          <Ionicons name="arrow-back" size={24} color={colors.text} />
         </TouchableOpacity>
-        <Text style={{ fontSize: 20, fontWeight: '700', color: 'colors.text' }}>Active Devices</Text>
+        <Text style={{ fontSize: 20, fontWeight: '700', color: colors.text }}>Active Devices</Text>
         <View style={{ width: 40 }} />
       </View>
 
@@ -163,7 +163,7 @@ export default function DevicesScreen() {
         contentContainerStyle={{ padding: 20 }}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
       >
-        <Text style={{ fontSize: 14, color: 'colors.textSecondary', marginBottom: 20 }}>
+        <Text style={{ fontSize: 14, color: colors.textSecondary, marginBottom: 20 }}>
           You can be logged in on up to 2 active devices. Review and manage your active sessions below.
         </Text>
 
@@ -175,12 +175,12 @@ export default function DevicesScreen() {
                 flexDirection: 'row',
                 alignItems: 'center',
                 justifyContent: 'space-between',
-                backgroundColor: 'colors.surface',
+                backgroundColor: colors.surface,
                 padding: 16,
                 borderRadius: 12,
                 marginBottom: 12,
                 borderWidth: device.isCurrentDevice ? 1.5 : 0,
-                borderColor: device.isCurrentDevice ? '#3B82F6' : 'transparent',
+                borderColor: device.isCurrentDevice ? colors.primary : 'transparent',
                 shadowColor: '#000',
                 shadowOpacity: 0.05,
                 shadowRadius: 2,
@@ -193,34 +193,34 @@ export default function DevicesScreen() {
                     width: 48,
                     height: 48,
                     borderRadius: 24,
-                    backgroundColor: device.isCurrentDevice ? '#EFF6FF' : 'colors.surfaceSecondary',
+                    backgroundColor: device.isCurrentDevice ? colors.surfaceSecondary : colors.surfaceSecondary,
                     justifyContent: 'center',
                     alignItems: 'center',
                     marginRight: 14
                   }}
                 >
                   <Ionicons
-                    name={device.os.toLowerCase().includes('ios') || device.os.toLowerCase().includes('android') ? 'phone-portrait-outline' : 'desktop-outline'}
+                    name={(device.os || '').toLowerCase().includes('ios') || (device.os || '').toLowerCase().includes('android') ? 'phone-portrait-outline' : 'desktop-outline'}
                     size={24}
-                    color={device.isCurrentDevice ? '#3B82F6' : 'colors.textSecondary'}
+                    color={device.isCurrentDevice ? colors.primary : colors.textSecondary}
                   />
                 </View>
 
                 <View style={{ flex: 1, marginRight: 8 }}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap' }}>
-                    <Text style={{ fontSize: 16, fontWeight: '600', color: 'colors.text', marginRight: 8 }}>
+                    <Text style={{ fontSize: 16, fontWeight: '600', color: colors.text, marginRight: 8 }}>
                       {device.deviceName}
                     </Text>
                     {device.isCurrentDevice && (
-                      <View style={{ backgroundColor: '#EFF6FF', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12, borderWidth: 1, borderColor: '#BFDBFE' }}>
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: '#1D4ED8' }}>This Device</Text>
+                      <View style={{ backgroundColor: colors.surfaceSecondary, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 12, borderWidth: 1, borderColor: colors.border }}>
+                        <Text style={{ fontSize: 11, fontWeight: '600', color: colors.primary }}>This Device</Text>
                       </View>
                     )}
                   </View>
-                  <Text style={{ fontSize: 13, color: 'colors.textSecondary', marginTop: 3 }}>
+                  <Text style={{ fontSize: 13, color: colors.textSecondary, marginTop: 3 }}>
                     {device.os} • {device.browser}
                   </Text>
-                  <Text style={{ fontSize: 12, color: 'colors.textSecondary', marginTop: 2 }}>
+                  <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 2 }}>
                     {formatLastSeen(device.lastSeen)}
                   </Text>
                 </View>
@@ -232,12 +232,12 @@ export default function DevicesScreen() {
                   style={{
                     padding: 8,
                     borderRadius: 8,
-                    backgroundColor: '#FEF2F2',
+                    backgroundColor: colors.surfaceSecondary,
                     justifyContent: 'center',
                     alignItems: 'center'
                   }}
                 >
-                  <Ionicons name="trash-outline" size={20} color="#EF4444" />
+                  <Ionicons name="trash-outline" size={20} color={colors.danger} />
                 </TouchableOpacity>
               )}
             </View>
@@ -251,17 +251,17 @@ export default function DevicesScreen() {
               flexDirection: 'row',
               alignItems: 'center',
               justifyContent: 'center',
-              backgroundColor: '#FEF2F2',
+              backgroundColor: colors.surfaceSecondary,
               borderWidth: 1,
-              borderColor: '#FCA5A5',
+              borderColor: colors.border,
               paddingVertical: 14,
               borderRadius: 12,
               gap: 8,
               marginTop: 10
             }}
           >
-            <Ionicons name="log-out-outline" size={20} color="#EF4444" />
-            <Text style={{ fontSize: 15, fontWeight: '600', color: '#B91C1C' }}>
+            <Ionicons name="log-out-outline" size={20} color={colors.danger} />
+            <Text style={{ fontSize: 15, fontWeight: '600', color: colors.danger }}>
               Log Out All Other Devices
             </Text>
           </TouchableOpacity>

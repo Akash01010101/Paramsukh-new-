@@ -4,6 +4,7 @@ import { API_URL } from '../config/api';
 export interface Order {
     _id: string;
     orderNumber: string;
+    invoiceNumber?: string;
     user: string;
     items: {
         product?: {
@@ -24,6 +25,17 @@ export interface Order {
         shippingCharge: number;
         tax: number;
         total: number;
+    };
+    coupon?: {
+        code?: string;
+        discount?: number;
+        discountType?: string;
+    };
+    offer?: {
+        offerId?: string;
+        title?: string;
+        discount?: number;
+        discountType?: string;
     };
     totalAmount?: number;
     status: 'pending' | 'confirmed' | 'processing' | 'shipped' | 'out_for_delivery' | 'delivered' | 'cancelled' | 'returned';

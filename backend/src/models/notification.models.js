@@ -13,20 +13,40 @@ const notificationSchema = new mongoose.Schema({
       // Course notifications
       'course_enrolled',
       'course_completed',
+      'course_update',
       'video_completed',
       // Event notifications
       'event_reminder',
       'event_registered',
+      'event_created',
+      'live_session_registered',
+      'live_session_reminder',
       // Community notifications
       'community_post',
       'community_comment',
       'community_like',
       'community_share',
       'community_mention',
+      'community_answer',
+      'community_answer_accepted',
+      'mentor_question',
+      'mentor_assigned',
+      'mentor_group_added',
+      'viva_scheduled',
+      'viva_reminder',
+      'viva_completed',
+      'viva_result',
+      'viva_cancelled',
+      'viva_no_show',
       // Counseling notifications
       'counseling_booked',
       'counseling_reminder',
       'counseling_cancelled',
+      'counseling_waitlist',
+      'counseling_rescheduled',
+      'reschedule_request',
+      'reschedule_approved',
+      'reschedule_denied',
       // Membership notifications
       'membership_activated',
       'membership_expired',
@@ -40,6 +60,8 @@ const notificationSchema = new mongoose.Schema({
       // Shop & Product notifications
       'shop_product',
       'shop_order',
+      'offer_alert',
+      'coupon',
       // Podcast notifications
       'podcast',
       'podcast_episode',
@@ -47,7 +69,8 @@ const notificationSchema = new mongoose.Schema({
       'support_reply',
       // System notifications
       'system',
-      'general'
+      'general',
+      'daily_motivation'
     ],
     required: true
   },
@@ -67,7 +90,7 @@ const notificationSchema = new mongoose.Schema({
   },
   relatedType: {
     type: String,
-    enum: ['course', 'event', 'post', 'booking', 'enrollment', 'comment', 'membership', 'support', 'order', 'podcast']
+    enum: ['course', 'event', 'post', 'booking', 'enrollment', 'comment', 'membership', 'support', 'order', 'podcast', 'donation', 'coupon']
   },
   // Notification metadata
   actionUrl: {

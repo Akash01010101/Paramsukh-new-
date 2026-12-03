@@ -2,7 +2,11 @@ import React, { useEffect, useState } from 'react';
 import { View, Text, ScrollView, StyleSheet, TouchableOpacity, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
+import * as FileSystem from 'expo-file-system/legacy';
+import * as Sharing from 'expo-sharing';
 import { useOrderStore } from '../store/orderStore';
+import { useAuthStore } from '../store/authStore';
+import { API_URL } from '../config/api';
 import { useTheme } from '../hooks/useTheme';
 
 export default function OrderDetailScreen() {
@@ -10,7 +14,7 @@ export default function OrderDetailScreen() {
   const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: 'colors.background',
+        backgroundColor: colors.background,
     },
     center: {
         flex: 1,
@@ -24,9 +28,9 @@ export default function OrderDetailScreen() {
         paddingHorizontal: 20,
         paddingTop: 50,
         paddingBottom: 16,
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         borderBottomWidth: 1,
-        borderBottomColor: 'colors.border',
+        borderBottomColor: colors.border,
     },
     backButton: {
         padding: 8,
@@ -34,7 +38,7 @@ export default function OrderDetailScreen() {
     headerTitle: {
         fontSize: 18,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
     },
     scrollContent: {
         padding: 16,
@@ -45,28 +49,45 @@ export default function OrderDetailScreen() {
     sectionTitle: {
         fontSize: 16,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
         marginBottom: 8,
     },
     orderNumber: {
         fontSize: 20,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
     },
     orderDate: {
         fontSize: 14,
-        color: 'colors.textSecondary',
+        color: colors.textSecondary,
         marginTop: 4,
     },
     statusBadge: {
-        backgroundColor: '#10B981',
+        backgroundColor: colors.success,
         paddingHorizontal: 8,
         paddingVertical: 4,
         borderRadius: 4,
     },
     statusText: {
-        color: 'colors.surface',
+        color: colors.surface,
         fontSize: 12,
+        fontWeight: '700',
+    },
+    invoiceButton: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'center',
+        gap: 8,
+        backgroundColor: colors.surface,
+        borderWidth: 1,
+        borderColor: colors.primary,
+        borderRadius: 12,
+        paddingVertical: 16,
+        marginTop: 8,
+    },
+    invoiceButtonText: {
+        color: colors.primary,
+        fontSize: 16,
         fontWeight: '700',
     },
     cancelButton: {
@@ -74,20 +95,20 @@ export default function OrderDetailScreen() {
         alignItems: 'center',
         justifyContent: 'center',
         gap: 8,
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         borderWidth: 1,
-        borderColor: '#FECACA',
+        borderColor: colors.danger,
         borderRadius: 12,
         paddingVertical: 16,
         marginTop: 8,
     },
     cancelButtonText: {
-        color: '#EF4444',
+        color: colors.danger,
         fontSize: 16,
         fontWeight: '700',
     },
     card: {
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         borderRadius: 12,
         padding: 16,
         shadowColor: '#000',
@@ -105,7 +126,7 @@ export default function OrderDetailScreen() {
         width: 60,
         height: 60,
         borderRadius: 8,
-        backgroundColor: 'colors.surfaceSecondary',
+        backgroundColor: colors.surfaceSecondary,
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 12,
@@ -116,22 +137,22 @@ export default function OrderDetailScreen() {
     itemName: {
         fontSize: 14,
         fontWeight: '600',
-        color: 'colors.text',
+        color: colors.text,
     },
     itemQty: {
         fontSize: 13,
-        color: 'colors.textSecondary',
+        color: colors.textSecondary,
         marginTop: 2,
     },
     itemPrice: {
         fontSize: 14,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
         marginTop: 4,
     },
     addressText: {
         fontSize: 14,
-        color: '#4B5563',
+        color: colors.textSecondary,
         marginBottom: 6,
     },
     summaryRow: {
@@ -141,22 +162,22 @@ export default function OrderDetailScreen() {
     },
     summaryLabel: {
         fontSize: 14,
-        color: 'colors.textSecondary',
+        color: colors.textSecondary,
     },
     summaryValue: {
         fontSize: 14,
         fontWeight: '600',
-        color: 'colors.text',
+        color: colors.text,
     },
     divider: {
         height: 1,
-        backgroundColor: 'colors.border',
+        backgroundColor: colors.border,
         marginVertical: 12,
     },
     totalLabel: {
         fontSize: 16,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
     },
     totalValue: {
         fontSize: 18,
@@ -167,7 +188,9 @@ export default function OrderDetailScreen() {
     const { orderId } = useLocalSearchParams();
     const router = useRouter();
     const { currentOrder, fetchOrderDetails, cancelOrder, isLoading } = useOrderStore();
+    const { token } = useAuthStore();
     const [isCancelling, setIsCancelling] = useState(false);
+    const [isDownloadingInvoice, setIsDownloadingInvoice] = useState(false);
 
     useEffect(() => {
         if (orderId) {
@@ -184,6 +207,44 @@ export default function OrderDetailScreen() {
             case 'cancelled': return '#EF4444';
             case 'returned': return '#F59E0B';
             default: return '#F59E0B'; // pending
+        }
+    };
+
+    const handleDownloadInvoice = async () => {
+        if (!token || !currentOrder) {
+            Alert.alert('Login Required', 'Please sign in again to download your invoice.');
+            return;
+        }
+
+        setIsDownloadingInvoice(true);
+        const invoiceName = currentOrder.invoiceNumber || currentOrder.orderNumber;
+        const fileUri = `${FileSystem.documentDirectory || ''}${invoiceName}-invoice.pdf`;
+
+        try {
+            const result = await FileSystem.downloadAsync(
+                `${API_URL}/orders/${currentOrder._id}/invoice`,
+                fileUri,
+                { headers: { Authorization: `Bearer ${token}` } }
+            );
+
+            if (result.status !== 200) {
+                await FileSystem.deleteAsync(result.uri, { idempotent: true }).catch(() => {});
+                throw new Error(`Invoice download failed (${result.status}).`);
+            }
+
+            if (await Sharing.isAvailableAsync()) {
+                await Sharing.shareAsync(result.uri, {
+                    mimeType: 'application/pdf',
+                    dialogTitle: 'Order Invoice',
+                    UTI: 'com.adobe.pdf',
+                });
+            } else {
+                Alert.alert('Invoice Saved', `Your invoice is saved at ${result.uri}`);
+            }
+        } catch (error: any) {
+            Alert.alert('Could Not Download Invoice', error?.message || 'Please try again.');
+        } finally {
+            setIsDownloadingInvoice(false);
         }
     };
 
@@ -224,7 +285,7 @@ export default function OrderDetailScreen() {
         <View style={styles.container}>
             <View style={styles.header}>
                 <TouchableOpacity style={styles.backButton} onPress={() => { if (router.canGoBack()) router.back(); }}>
-                    <Ionicons name="arrow-back" size={24} color="colors.text" />
+                    <Ionicons name="arrow-back" size={24} color={colors.text} />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Order Details</Text>
                 <View style={{ width: 40 }} />
@@ -285,9 +346,21 @@ export default function OrderDetailScreen() {
                             <Text style={styles.summaryValue}>₹{currentOrder.pricing?.shippingCharge ?? 0}</Text>
                         </View>
                         <View style={styles.summaryRow}>
-                            <Text style={styles.summaryLabel}>Discount</Text>
+                            <Text style={styles.summaryLabel}>
+                                {currentOrder.coupon?.code
+                                    ? `Coupon (${currentOrder.coupon.code})`
+                                    : currentOrder.offer?.title
+                                        ? `Offer (${currentOrder.offer.title})`
+                                        : 'Discount'}
+                            </Text>
                             <Text style={styles.summaryValue}>-₹{currentOrder.pricing?.discount ?? 0}</Text>
                         </View>
+                        {(currentOrder.pricing?.tax ?? 0) > 0 && (
+                            <View style={styles.summaryRow}>
+                                <Text style={styles.summaryLabel}>Tax (GST)</Text>
+                                <Text style={styles.summaryValue}>+₹{Number(currentOrder.pricing?.tax ?? 0).toFixed(2)}</Text>
+                            </View>
+                        )}
                         <View style={styles.divider} />
                         <View style={styles.summaryRow}>
                             <Text style={styles.totalLabel}>Total Paid</Text>
@@ -295,6 +368,21 @@ export default function OrderDetailScreen() {
                         </View>
                     </View>
                 </View>
+
+                <TouchableOpacity
+                    style={styles.invoiceButton}
+                    onPress={handleDownloadInvoice}
+                    disabled={isDownloadingInvoice}
+                >
+                    {isDownloadingInvoice ? (
+                        <ActivityIndicator size="small" color={colors.primary} />
+                    ) : (
+                        <>
+                            <Ionicons name="document-text-outline" size={20} color={colors.primary} />
+                            <Text style={styles.invoiceButtonText}>Download Invoice PDF</Text>
+                        </>
+                    )}
+                </TouchableOpacity>
 
                 {/* Cancel Order (only for pending / confirmed orders) */}
                 {['pending', 'confirmed'].includes(currentOrder.status) && (

@@ -1,4 +1,5 @@
 import { Course } from '../../models/course.models.js';
+import { notifyCourseContentAdded } from '../../services/notificationAutomation.service.js';
 
 const ALLOWED_MEETING_PLATFORMS = new Set(['zoom', 'google-meet', 'teams', 'other']);
 const ALLOWED_SESSION_STATUSES = new Set(['scheduled', 'completed', 'cancelled']);
@@ -83,7 +84,9 @@ export const addLiveSessionToCourse = async (req, res) => {
     // Get the newly added session
     const addedSession = course.liveSessions[course.liveSessions.length - 1];
 
-    console.log(`✅ Live session added to course: ${course.title}`);
+    notifyCourseContentAdded(course, 'live session', title).catch((error) =>
+      console.error('Course content notification failed:', error?.message)
+    );
 
     return res.status(201).json({
       success: true,
@@ -135,12 +138,23 @@ export const getCourseLiveSessions = async (req, res) => {
     // Sort by scheduled date
     sessions.sort((a, b) => new Date(a.scheduledAt) - new Date(b.scheduledAt));
 
+    const now = new Date();
+    const safeSessions = sessions.map((session) => {
+      const plain = typeof session.toObject === 'function' ? session.toObject() : { ...session };
+      const start = new Date(plain.scheduledAt).getTime();
+      const end = start + (Number(plain.durationInMinutes) || 60) * 60 * 1000;
+      const joinable = now.getTime() >= start - 10 * 60 * 1000 && now.getTime() <= end;
+      if (!joinable) delete plain.meetingLink;
+      if (now.getTime() <= end) delete plain.recordingUrl;
+      return plain;
+    });
+
     return res.status(200).json({
       success: true,
       message: "Live sessions fetched successfully",
       courseTitle: course.title,
-      liveSessions: sessions,
-      count: sessions.length
+      liveSessions: safeSessions,
+      count: safeSessions.length
     });
 
   } catch (error) {
@@ -189,13 +203,18 @@ export const getLiveSessionById = async (req, res) => {
       sessionStatus = 'completed';
     }
 
+    const canJoin = sessionStatus === 'ongoing' || (sessionStart - now <= 10 * 60000 && now <= sessionEnd);
+    const sessionPayload = typeof liveSession.toObject === 'function' ? liveSession.toObject() : { ...liveSession };
+    if (!canJoin) delete sessionPayload.meetingLink;
+    if (now <= sessionEnd) delete sessionPayload.recordingUrl;
+
     return res.status(200).json({
       success: true,
       message: "Live session fetched successfully",
       courseTitle: course.title,
-      liveSession,
+      liveSession: sessionPayload,
       currentStatus: sessionStatus,
-      canJoin: sessionStatus === 'ongoing' || (sessionStart - now <= 10 * 60000) // Can join 10 min before
+      canJoin
     });
 
   } catch (error) {
@@ -390,18 +409,29 @@ export const getAllUpcomingLiveSessions = async (req, res) => {
   try {
     const { limit = 10 } = req.query;
     const now = new Date();
+    // Include sessions that have already started (still ongoing), not just future
+    // ones. Look back far enough to cover any realistic session length.
+    const ONGOING_LOOKBACK_MS = 12 * 60 * 60 * 1000;
 
     const courses = await Course.find({
       status: 'published',
-      'liveSessions.scheduledAt': { $gte: now }
+      'liveSessions.scheduledAt': { $gte: new Date(now.getTime() - ONGOING_LOOKBACK_MS) }
     }).select('title liveSessions color icon');
 
-    // Flatten and filter upcoming sessions
+    // Flatten and keep every session that hasn't ended yet
     const upcomingSessions = [];
-    
+
     courses.forEach(course => {
       course.liveSessions.forEach(session => {
-        if (new Date(session.scheduledAt) >= now && session.status !== 'cancelled') {
+        if (session.status === 'cancelled') {
+          return;
+        }
+        const start = new Date(session.scheduledAt).getTime();
+        if (Number.isNaN(start)) {
+          return;
+        }
+        const end = start + (session.durationInMinutes || 60) * 60000;
+        if (end >= now.getTime()) {
           upcomingSessions.push({
             ...session.toObject(),
             courseId: course._id,

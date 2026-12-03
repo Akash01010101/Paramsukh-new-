@@ -1,68 +1,94 @@
 import Booking from '../models/booking.models.js';
 import { sendNotification } from '../controller/notifications/notifications.controller.js';
+import {
+  releaseBookingSlot,
+  revertDiscountForBooking,
+} from './counselingBooking.service.js';
+import { zonedDateTimeToUtc } from '../utils/timezone.js';
 
-function resolveBookingDateTime(bookingDate, bookingTime) {
-  const date = new Date(bookingDate);
-  if (!bookingTime) return date;
-  const match = String(bookingTime).match(/^(\d{1,2}):(\d{2})$/);
-  if (match) date.setHours(parseInt(match[1]), parseInt(match[2]), 0, 0);
-  return date;
+const BATCH_SIZE = 50;
+
+function resolveBookingDateTime(booking) {
+  return zonedDateTimeToUtc(
+    booking.bookingDate,
+    booking.bookingTime,
+    booking.timezone || 'Asia/Kolkata'
+  ) || new Date(booking.bookingDate);
 }
 
 /**
- * Cleanup unpaid bookings that have exceeded the payment timeout
- * Run this every 5-10 minutes via cron job
+ * Cancel unpaid/promoted-expired bookings, release their slots, revert the
+ * discount ledger, and promote the next waitlisted user.
  */
 export const cleanupExpiredBookings = async () => {
   try {
     console.log('🧹 Starting cleanup of expired unpaid bookings...');
 
     const DEFAULT_TIMEOUT_MINUTES = 30;
-    const timeoutThreshold = new Date(Date.now() - DEFAULT_TIMEOUT_MINUTES * 60 * 1000);
+    const now = new Date();
+    const timeoutThreshold = new Date(now.getTime() - DEFAULT_TIMEOUT_MINUTES * 60 * 1000);
 
-    const allPending = await Booking.find({
+    const expiredBookings = await Booking.find({
       status: 'pending',
-      paymentStatus: 'pending',
       isFree: false,
-    });
-
-    // Only cancel if timeout has passed AND payment link has expired (if exists)
-    const expiredBookings = allPending.filter(booking => {
-      const linkExpiry = booking.paymentLinkExpiresAt ? new Date(booking.paymentLinkExpiresAt) : null;
-      const threshold = linkExpiry && linkExpiry > timeoutThreshold ? linkExpiry : timeoutThreshold;
-      return new Date(booking.createdAt) < threshold;
-    });
+      $or: [
+        {
+          paymentStatus: { $in: ['pending', 'failed'] },
+          createdAt: { $lt: timeoutThreshold },
+        },
+        { paymentDueAt: { $ne: null, $lt: now } },
+      ],
+    }).limit(BATCH_SIZE);
 
     if (expiredBookings.length === 0) {
       console.log('✅ No expired bookings to clean up');
       return { success: true, cleaned: 0 };
     }
 
-    console.log(`🗑️ Found ${expiredBookings.length} expired bookings to cancel`);
+    console.log(`🗑️ Found ${expiredBookings.length} expired bookings to cancel (batch size: ${BATCH_SIZE})`);
 
     let cleanedCount = 0;
     for (const booking of expiredBookings) {
-      booking.status = 'cancelled';
-      booking.cancelledAt = new Date();
-      booking.cancellationReason = 'Payment timeout - booking automatically cancelled';
-      booking.cancelledBy = 'system';
-      await booking.save();
-
       try {
-        await sendNotification(booking.user, {
-          type: 'counseling_cancelled',
-          title: 'Booking Cancelled - Payment Timeout',
-          message: `Your booking for ${booking.bookingTitle} on ${new Date(booking.bookingDate).toLocaleDateString()} was cancelled due to payment timeout.`,
-          icon: '⏰',
-          priority: 'medium',
-          relatedId: booking._id,
-          relatedType: 'booking'
-        });
-      } catch (error) {
-        console.error(`⚠️ Failed to send notification for booking ${booking._id}:`, error.message);
-      }
+        const cancelled = await Booking.findOneAndUpdate(
+          { _id: booking._id, status: 'pending' },
+          {
+            $set: {
+              status: 'cancelled',
+              cancelledAt: new Date(),
+              cancellationReason: 'Payment timeout - booking automatically cancelled',
+              cancelledBy: 'system',
+              paymentStatus: booking.paymentStatus === 'paid' ? 'paid' : 'failed',
+              paymentDueAt: null,
+            }
+          },
+          { new: true }
+        );
 
-      cleanedCount++;
+        if (!cancelled) continue;
+
+        await releaseBookingSlot(cancelled);
+        await revertDiscountForBooking(cancelled);
+
+        try {
+          await sendNotification(cancelled.user, {
+            type: 'counseling_cancelled',
+            title: 'Booking Cancelled - Payment Timeout',
+            message: `Your booking for ${cancelled.bookingTitle} was cancelled due to payment timeout.`,
+            icon: '⏰',
+            priority: 'medium',
+            relatedId: cancelled._id,
+            relatedType: 'booking',
+            actionUrl: `/counseling-detail?bookingId=${cancelled._id}`
+          });
+        } catch (error) {
+          console.error(`⚠️ Failed to send notification for booking ${cancelled._id}:`, error.message);
+        }
+
+        cleanedCount++;
+      } catch (error) {
+        console.error(`⚠️ Failed to cancel booking ${booking._id}:`, error.message);
+      }
     }
 
     console.log(`✅ Successfully cleaned ${cleanedCount} expired bookings`);
@@ -74,38 +100,60 @@ export const cleanupExpiredBookings = async () => {
 };
 
 /**
- * Auto-complete past bookings that haven't been marked as completed
- * Run this daily at midnight
+ * Auto-complete past bookings based on the session end in the service timezone.
  */
 export const autoCompletePastBookings = async () => {
   try {
     console.log('📅 Starting auto-completion of past bookings...');
 
     const now = new Date();
-    const pastBookings = await Booking.find({
-      status: 'confirmed',
-      paymentStatus: { $in: ['paid', 'not_required'] }
-    });
-
-    // Filter: only complete if the full datetime (bookingDate + bookingTime) is in the past
-    const eligible = pastBookings.filter(b => resolveBookingDateTime(b.bookingDate, b.bookingTime) < now);
-
-    if (eligible.length === 0) {
-      console.log('✅ No past bookings to auto-complete');
-      return { success: true, completed: 0 };
-    }
-
-    console.log(`✅ Found ${eligible.length} past bookings to mark as completed`);
+    const BATCH_COMPLETE_SIZE = 100;
 
     let completedCount = 0;
-    for (const booking of eligible) {
-      booking.status = 'completed';
-      booking.completedAt = new Date();
-      await booking.save();
-      completedCount++;
+    let hasMore = true;
+
+    while (hasMore) {
+      const pastBookings = await Booking.find({
+        status: 'confirmed',
+        paymentStatus: { $in: ['paid', 'not_required'] },
+        bookingDate: { $lt: new Date(now.getTime() + 24 * 60 * 60 * 1000) }
+      }).select('_id bookingDate bookingTime timezone duration').limit(BATCH_COMPLETE_SIZE);
+
+      if (pastBookings.length === 0) {
+        hasMore = false;
+        break;
+      }
+
+      const eligibleIds = [];
+      for (const booking of pastBookings) {
+        const start = resolveBookingDateTime(booking);
+        const end = new Date(start.getTime() + (Number(booking.duration) || 60) * 60 * 1000);
+        if (end < now) {
+          eligibleIds.push(booking._id);
+        }
+      }
+
+      if (eligibleIds.length === 0) {
+        hasMore = false;
+        break;
+      }
+
+      const result = await Booking.updateMany(
+        { _id: { $in: eligibleIds } },
+        {
+          status: 'completed',
+          completedAt: new Date()
+        }
+      );
+
+      completedCount += result.modifiedCount;
+
+      if (pastBookings.length < BATCH_COMPLETE_SIZE) {
+        hasMore = false;
+      }
     }
 
-    console.log(`✅ Successfully auto-completed ${completedCount} bookings`);
+    console.log(`✅ Auto-completed ${completedCount} past bookings`);
     return { success: true, completed: completedCount };
   } catch (error) {
     console.error('❌ Error auto-completing past bookings:', error);

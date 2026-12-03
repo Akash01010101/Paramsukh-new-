@@ -143,31 +143,3 @@ export const protectedRoutes = async(req, res, next) => {
         });
     }
 }
-
-/**
- * Optional auth middleware: attaches req.user if a valid Bearer/cookie token is sent,
- * otherwise leaves req.user undefined and continues.
- */
-export const optionalUserAuth = async (req, res, next) => {
-    try {
-        let token = '';
-        const authHeader = req.headers.authorization;
-        if (authHeader && authHeader.startsWith('Bearer ')) {
-            token = authHeader.substring(7);
-        } else if (req.cookies?.token) {
-            token = req.cookies.token;
-        }
-        if (!token) return next();
-
-        const decoded = jwt.verify(token, process.env.JWT_SECRET);
-        if (decoded?.id) {
-            const user = await User.findById(decoded.id).select('-__v');
-            if (user && (decoded.v === undefined || user.tokenVersion === undefined || decoded.v >= user.tokenVersion)) {
-                req.user = user;
-            }
-        }
-    } catch {
-        // Ignore invalid/expired token for optional auth
-    }
-    return next();
-};

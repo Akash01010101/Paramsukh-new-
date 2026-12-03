@@ -8,12 +8,13 @@ import {
   Platform,
   ActivityIndicator,
   RefreshControl,
-  Modal,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
+import { useFocusEffect } from '@react-navigation/native';
 import { useNotificationStore, type NotificationItem } from '../../store/notificationStore';
+import { resolveNotificationRoute } from '../../utils/notificationNavigation';
 import { useBottomTabBarHeight } from '../../hooks/useBottomTabBarHeight';
 import { useTheme } from '../../hooks/useTheme';
 
@@ -22,10 +23,12 @@ const TYPE_STYLE: Record<string, { icon: string; color: string }> = {
   // Course notifications
   course_enrolled: { icon: 'book', color: '#8B5CF6' },
   course_completed: { icon: 'checkmark-circle', color: '#10B981' },
+  course_update: { icon: 'sparkles', color: '#8B5CF6' },
   video_completed: { icon: 'play-circle', color: '#8B5CF6' },
   // Event notifications
   event_reminder: { icon: 'calendar', color: '#F59E0B' },
   event_registered: { icon: 'calendar', color: '#F59E0B' },
+  event_created: { icon: 'calendar', color: '#F59E0B' },
   // Community notifications
   community_post: { icon: 'chatbubbles', color: '#10B981' },
   community_comment: { icon: 'chatbubble', color: '#10B981' },
@@ -49,14 +52,18 @@ const TYPE_STYLE: Record<string, { icon: string; color: string }> = {
   // Shop & Product notifications
   shop_product: { icon: 'pricetag', color: '#F59E0B' },
   shop_order: { icon: 'cart', color: '#3B82F6' },
+  offer_alert: { icon: 'sparkles', color: '#F59E0B' },
   // Podcast notifications
   podcast: { icon: 'radio', color: '#8B5CF6' },
   podcast_episode: { icon: 'musical-notes', color: '#8B5CF6' },
   // Support notifications
   support_reply: { icon: 'chatbox-ellipses', color: '#2563EB' },
+  // Donations / referrals
+  donation: { icon: 'heart', color: '#EC4899' },
   // System notifications
-  system: { icon: 'settings', color: '#6B7280' },
+  system: { icon: 'settings', color: '' }, // resolved via colors.textSecondary at render
   general: { icon: 'notifications', color: '#EC4899' },
+  daily_motivation: { icon: 'sunny', color: '#F59E0B' },
 };
 
 function formatTime(createdAt: string): string {
@@ -115,7 +122,7 @@ export default function NotificationsScreen() {
   markAllText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#3B82F6',
+    color: colors.primary,
   },
   markAllTextDisabled: {
     color: colors.textSecondary,
@@ -126,22 +133,22 @@ export default function NotificationsScreen() {
     justifyContent: 'space-between',
     paddingVertical: 12,
     paddingHorizontal: 20,
-    backgroundColor: '#FEE2E2',
+    backgroundColor: colors.surfaceSecondary,
     borderBottomWidth: 1,
-    borderBottomColor: '#FECACA',
+    borderBottomColor: colors.border,
   },
   errorText: {
     fontSize: 14,
-    color: '#B91C1C',
+    color: colors.danger,
     flex: 1,
   },
   retryText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#B91C1C',
+    color: colors.danger,
   },
   unreadCountContainer: {
-    backgroundColor: '#EFF6FF',
+    backgroundColor: colors.surfaceSecondary,
     paddingVertical: 12,
     paddingHorizontal: 20,
     borderBottomWidth: 1,
@@ -150,7 +157,7 @@ export default function NotificationsScreen() {
   unreadCountText: {
     fontSize: 14,
     fontWeight: '600',
-    color: '#3B82F6',
+    color: colors.primary,
   },
   loadingContainer: {
     flex: 1,
@@ -179,9 +186,9 @@ export default function NotificationsScreen() {
     elevation: 2,
   },
   notificationCardUnread: {
-    backgroundColor: '#F0F9FF',
+    backgroundColor: colors.surfaceSecondary,
     borderLeftWidth: 4,
-    borderLeftColor: '#3B82F6',
+    borderLeftColor: colors.primary,
   },
   iconContainer: {
     width: 48,
@@ -209,7 +216,7 @@ export default function NotificationsScreen() {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#3B82F6',
+    backgroundColor: colors.primary,
     marginLeft: 8,
   },
   notificationMessage: {
@@ -259,15 +266,16 @@ export default function NotificationsScreen() {
   } = useNotificationStore();
 
   const [refreshing, setRefreshing] = useState(false);
-  const [selectedNotification, setSelectedNotification] = useState<NotificationItem | null>(null);
 
   const load = useCallback(async () => {
     await fetchNotifications({ limit: 50 });
   }, [fetchNotifications]);
 
-  useEffect(() => {
-    load();
-  }, [load]);
+  useFocusEffect(
+    useCallback(() => {
+      load();
+    }, [load]),
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -276,57 +284,18 @@ export default function NotificationsScreen() {
   };
 
   const handleMarkAsRead = async (item: NotificationItem) => {
+    // Mark only this notification read first so the header badge stays correct,
+    // then navigate via the shared allow-listed resolver (never a 404).
     if (!item.isRead) await markAsRead(item._id);
 
     try {
-      if (item.actionUrl) {
-        router.push(item.actionUrl as any);
-        return;
-      }
-
-      const { relatedType, relatedId } = item;
-
-      if (relatedType === 'support' || item.type === 'support_reply') {
-        router.push('/(home)/help-support');
-        return;
-      }
-
-      if (!relatedType || !relatedId) {
-        setSelectedNotification(item);
-        return;
-      }
-
-      switch (relatedType) {
-        case 'event':
-          router.push({ pathname: '/event-detail', params: { eventId: relatedId } });
-          break;
-        case 'course':
-          router.push({ pathname: '/course-detail', params: { courseId: relatedId } });
-          break;
-        case 'booking':
-          router.push({ pathname: '/counseling-detail', params: { bookingId: relatedId } });
-          break;
-        case 'membership':
-          router.push('/(home)/my-membership');
-          break;
-        case 'support':
-          router.push('/(home)/help-support');
-          break;
-        case 'order':
-          router.push({ pathname: '/order-detail', params: { orderId: relatedId } });
-          break;
-        case 'podcast':
-          router.push({ pathname: '/(home)/podcasts', params: { podcastId: relatedId } });
-          break;
-        case 'post':
-          router.push('/(home)/community');
-          break;
-        default:
-          setSelectedNotification(item);
-          break;
-      }
+      const destination = resolveNotificationRoute(item);
+      router.push(destination as any);
     } catch (err) {
       console.error('Failed to navigate from notification tap:', err);
+      try {
+        router.push('/(home)/notifications' as any);
+      } catch {}
     }
   };
 
@@ -380,7 +349,7 @@ export default function NotificationsScreen() {
 
       {isLoading && notifications.length === 0 ? (
         <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" color="#3B82F6" />
+          <ActivityIndicator size="large" color={colors.primary} />
           <Text style={styles.loadingText}>Loading notifications...</Text>
         </View>
       ) : (
@@ -388,7 +357,7 @@ export default function NotificationsScreen() {
           contentContainerStyle={[styles.scrollContent, { paddingBottom: bottomTabHeight }]}
           showsVerticalScrollIndicator={false}
           refreshControl={
-            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={['#3B82F6']} />
+            <RefreshControl refreshing={refreshing} onRefresh={onRefresh} colors={[colors.primary]} tintColor={colors.primary} />
           }
         >
           {notifications.length === 0 ? (
@@ -402,6 +371,7 @@ export default function NotificationsScreen() {
           ) : (
             notifications.map((notification) => {
               const style = TYPE_STYLE[notification.type] || TYPE_STYLE.general;
+              const iconColor = style.color || colors.textSecondary;
               return (
                 <TouchableOpacity
                   key={notification._id}
@@ -413,12 +383,12 @@ export default function NotificationsScreen() {
                   activeOpacity={0.7}
                 >
                   <View
-                    style={[styles.iconContainer, { backgroundColor: style.color + '20' }]}
+                    style={[styles.iconContainer, { backgroundColor: iconColor + '20' }]}
                   >
                     <Ionicons
                       name={style.icon as any}
                       size={24}
-                      color={style.color}
+                      color={iconColor}
                     />
                   </View>
 
@@ -429,19 +399,12 @@ export default function NotificationsScreen() {
                       </Text>
                       {!notification.isRead && <View style={styles.unreadDot} />}
                     </View>
-                    <Text style={styles.notificationMessage} numberOfLines={3}>
+                    <Text style={styles.notificationMessage} numberOfLines={2}>
                       {notification.message}
                     </Text>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <Text style={styles.notificationTime}>
-                        {formatTime(notification.createdAt)}
-                      </Text>
-                      {(!notification.actionUrl && (!notification.relatedType || !notification.relatedId)) && (
-                        <Text style={{ fontSize: 12, fontWeight: '600', color: '#3B82F6' }}>
-                          Read full message
-                        </Text>
-                      )}
-                    </View>
+                    <Text style={styles.notificationTime}>
+                      {formatTime(notification.createdAt)}
+                    </Text>
                   </View>
 
                   <TouchableOpacity
@@ -456,42 +419,6 @@ export default function NotificationsScreen() {
           )}
         </ScrollView>
       )}
-
-      <Modal
-        visible={!!selectedNotification}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSelectedNotification(null)}
-      >
-        <View style={{ flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 }}>
-          <View style={{ backgroundColor: colors.surface, borderRadius: 16, maxHeight: '80%', padding: 20 }}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-              <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, flex: 1, paddingRight: 12 }}>
-                {selectedNotification?.title}
-              </Text>
-              <TouchableOpacity onPress={() => setSelectedNotification(null)} style={{ padding: 4 }}>
-                <Ionicons name="close" size={24} color={colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={{ maxHeight: 360 }} showsVerticalScrollIndicator={true}>
-              <Text style={{ fontSize: 15, lineHeight: 24, color: colors.text }}>
-                {selectedNotification?.message}
-              </Text>
-            </ScrollView>
-            {selectedNotification?.createdAt ? (
-              <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 14 }}>
-                {new Date(selectedNotification.createdAt).toLocaleString()}
-              </Text>
-            ) : null}
-            <TouchableOpacity
-              onPress={() => setSelectedNotification(null)}
-              style={{ marginTop: 16, backgroundColor: '#3B82F6', borderRadius: 10, paddingVertical: 12, alignItems: 'center' }}
-            >
-              <Text style={{ color: '#FFFFFF', fontWeight: '600', fontSize: 15 }}>Close</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }

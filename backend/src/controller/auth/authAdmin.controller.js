@@ -1,6 +1,47 @@
 import Admin from '../../models/admin.models.js';
 import jwt from 'jsonwebtoken';
+import mongoose from 'mongoose';
 import { OAuth2Client } from 'google-auth-library';
+
+const SCOPED_PERMISSIONS = [
+    'manage_courses',
+    'manage_events',
+    'manage_community',
+    'manage_mentor_groups',
+];
+
+const normalizePermissionScopes = (input, permissions = []) => {
+    if (!input || typeof input !== 'object') return {};
+
+    const normalized = {};
+    for (const permission of SCOPED_PERMISSIONS) {
+        if (!permissions.includes(permission)) continue;
+
+        const scope = input[permission];
+        if (!scope || typeof scope !== 'object') continue;
+
+        const mode = scope.mode === 'selected' ? 'selected' : 'all';
+        const ids = mode === 'selected' && Array.isArray(scope.ids)
+            ? [...new Set(scope.ids.map((id) => String(id || '').trim()).filter((id) => mongoose.Types.ObjectId.isValid(id)))]
+            : [];
+
+        normalized[permission] = { mode, ids };
+    }
+
+    return normalized;
+};
+
+const adminResponsePayload = (admin) => ({
+    _id: admin._id,
+    name: admin.name,
+    email: admin.email,
+    role: admin.role,
+    roleLabel: admin.roleLabel || '',
+    permissions: admin.permissions || [],
+    permissionScopes: admin.permissionScopes || {},
+    operationPermissions: admin.operationPermissions || {},
+    isActive: admin.isActive,
+});
 
 // Export generateAdminToken for use in refresh endpoint
 export { generateAdminToken };
@@ -53,15 +94,7 @@ export const loginAdmin = async (req, res) => {
                 token,
                 refreshToken,
                 expiresIn: 24 * 60 * 60 * 1000, // 24 hours in milliseconds
-                admin: {
-                    _id: admin._id,
-                    name: admin.name,
-                    email: admin.email,
-                    role: admin.role,
-                    roleLabel: admin.roleLabel || '',
-                    permissions: admin.permissions,
-                    operationPermissions: admin.operationPermissions || {},
-                },
+                admin: adminResponsePayload(admin),
             });
         } else {
             res.status(401).json({ success: false, message: 'Invalid email or password' });
@@ -138,15 +171,7 @@ export const verifyGoogleAndIssueToken = async (req, res) => {
             token,
             refreshToken,
             expiresIn: 24 * 60 * 60 * 1000, // 24 hours in milliseconds
-            admin: {
-                _id: admin._id,
-                name: admin.name,
-                email: admin.email,
-                role: admin.role,
-                roleLabel: admin.roleLabel || '',
-                permissions: admin.permissions || [],
-                operationPermissions: admin.operationPermissions || {},
-            },
+            admin: adminResponsePayload(admin),
         });
     } catch (error) {
         console.error('Google admin auth error:', error);
@@ -161,7 +186,7 @@ export const verifyGoogleAndIssueToken = async (req, res) => {
 // @route   POST /api/admin/users
 // @access  Private (Super Admin)
 export const createAdmin = async (req, res) => {
-    const { name, email, password, role, roleLabel, permissions, operationPermissions } = req.body;
+    const { name, email, password, role, roleLabel, permissions, permissionScopes, operationPermissions } = req.body;
 
     try {
         const adminExists = await Admin.findOne({ email });
@@ -170,12 +195,14 @@ export const createAdmin = async (req, res) => {
             return res.status(400).json({ success: false, message: 'Admin already exists with this email' });
         }
 
+        const nextPermissions = permissions || [];
         const createPayload = {
             name: name || email?.split('@')[0] || 'Admin',
             email,
             role: role || 'admin',
             roleLabel: roleLabel || '',
-            permissions: permissions || [],
+            permissions: nextPermissions,
+            permissionScopes: normalizePermissionScopes(permissionScopes, nextPermissions),
             operationPermissions: operationPermissions && typeof operationPermissions === 'object' ? operationPermissions : {},
         };
         if (password && String(password).trim()) {
@@ -188,15 +215,7 @@ export const createAdmin = async (req, res) => {
             res.status(201).json({
                 success: true,
                 message: 'Admin created successfully',
-                admin: {
-                    _id: admin._id,
-                    name: admin.name,
-                    email: admin.email,
-                    role: admin.role,
-                    roleLabel: admin.roleLabel || '',
-                    permissions: admin.permissions,
-                    operationPermissions: admin.operationPermissions || {},
-                },
+                admin: adminResponsePayload(admin),
             });
         } else {
             res.status(400).json({ success: false, message: 'Invalid admin data' });
@@ -222,7 +241,7 @@ export const getAllAdmins = async (req, res) => {
 // @route   PUT /api/admin/users/:id
 // @access  Private (Super Admin)
 export const updateAdmin = async (req, res) => {
-    const { name, email, role, roleLabel, permissions, operationPermissions, isActive } = req.body;
+    const { name, email, role, roleLabel, permissions, isActive, permissionScopes, operationPermissions } = req.body;
 
     try {
         const admin = await Admin.findById(req.params.id);
@@ -238,6 +257,9 @@ export const updateAdmin = async (req, res) => {
                 admin.role = role;
             }
             if (permissions) admin.permissions = permissions;
+            if (typeof permissionScopes !== 'undefined') {
+                admin.permissionScopes = normalizePermissionScopes(permissionScopes, admin.permissions || []);
+            }
             if (operationPermissions && typeof operationPermissions === 'object') {
                 admin.operationPermissions = operationPermissions;
                 admin.markModified('operationPermissions');
@@ -251,16 +273,7 @@ export const updateAdmin = async (req, res) => {
             res.json({
                 success: true,
                 message: 'Admin updated successfully',
-                admin: {
-                    _id: updatedAdmin._id,
-                    name: updatedAdmin.name,
-                    email: updatedAdmin.email,
-                    role: updatedAdmin.role,
-                    roleLabel: updatedAdmin.roleLabel || '',
-                    permissions: updatedAdmin.permissions,
-                    operationPermissions: updatedAdmin.operationPermissions || {},
-                    isActive: updatedAdmin.isActive,
-                },
+                admin: adminResponsePayload(updatedAdmin),
             });
         } else {
             res.status(404).json({ success: false, message: 'Admin not found' });
@@ -348,15 +361,7 @@ export const refreshTokenAdmin = async (req, res) => {
             token,
             refreshToken: newRefreshToken,
             expiresIn: 24 * 60 * 60 * 1000,
-            admin: {
-                _id: admin._id,
-                name: admin.name,
-                email: admin.email,
-                role: admin.role,
-                roleLabel: admin.roleLabel || '',
-                permissions: admin.permissions,
-                operationPermissions: admin.operationPermissions || {},
-            },
+            admin: adminResponsePayload(admin),
         });
     } catch (error) {
         if (error.name === 'TokenExpiredError') {

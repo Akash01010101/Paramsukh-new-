@@ -18,10 +18,12 @@ interface CounselorType {
     isLocked?: boolean;
 }
 
-interface UserBooking {
+export interface UserBooking {
     _id: string;
     bookingTitle: string;
     counselorName: string;
+    counselorType?: string;
+    bookingType?: string;
     bookingDate: string;
     bookingTime: string;
     status: string;
@@ -30,9 +32,21 @@ interface UserBooking {
     meetingPassword?: string;
     meetingPlatform?: string;
     duration?: number;
+    timezone?: string;
+    paymentDueAt?: string | null;
+    waitlistRank?: number | null;
+    refundStatus?: string | null;
     userNotes?: string;
     amount?: number;
     paymentStatus?: string;
+    isFree?: boolean;
+    rescheduleRequest?: {
+        status: 'none' | 'pending' | 'approved' | 'denied';
+        requestedBy: 'none' | 'user' | 'admin';
+        requestedNewDate?: string;
+        requestedNewTime?: string;
+        reason?: string;
+    };
 }
 
 interface CounselingState {
@@ -44,14 +58,22 @@ interface CounselingState {
     errorBookings: string | null;
     fetchCounselingTypes: () => Promise<void>;
     checkAvailability: (date: string, counselorType: string) => Promise<string[]>;
-    bookSession: (bookingData: any) => Promise<{ success: boolean; message?: string; bookingId?: string }>;
-    createBookingOrder: (bookingId: string, amount: number) => Promise<{ success: boolean; data?: { razorpay: { orderId: string; amount: number; currency: string; keyId: string } }; message?: string }>;
+    bookSession: (bookingData: any) => Promise<{ success: boolean; message?: string; bookingId?: string; status?: string; isFree?: boolean; paymentRequired?: boolean; isWaitlisted?: boolean; waitlistRank?: number; amount?: number }>;
+    createBookingOrder: (bookingId: string, amount?: number) => Promise<{ success: boolean; data?: { razorpay: { orderId: string; amount: number; currency: string; keyId: string } }; message?: string }>;
     createBookingPaymentLink: (bookingId: string) => Promise<{ success: boolean; url?: string; paymentLinkId?: string; expiresAt?: string; message?: string }>;
     confirmBookingPaymentLink: (paymentLinkId: string, bookingId: string) => Promise<{ success: boolean; message?: string }>;
     verifyCounselingPayment: (bookingId: string, paymentData: { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }) => Promise<{ success: boolean; message?: string }>;
     fetchMyBookings: (status?: string) => Promise<UserBooking[]>;
     fetchBookingDetails: (bookingId: string) => Promise<UserBooking | null>;
+    cancelBooking: (bookingId: string, reason?: string) => Promise<{ success: boolean; message?: string; refundStatus?: string | null }>;
+    rescheduleBooking: (bookingId: string, newDate: string, newTime: string, reason?: string) => Promise<{ success: boolean; message?: string }>;
+    requestReschedule: (bookingId: string, newDate: string, newTime: string, reason?: string) => Promise<{ success: boolean; message?: string }>;
+    respondToReschedule: (bookingId: string, action: 'approve' | 'deny', responseNote?: string) => Promise<{ success: boolean; message?: string }>;
+    submitFeedback: (bookingId: string, feedback: { rating: number; comment?: string }) => Promise<{ success: boolean; message?: string }>;
+    abortBookingsRequest: () => void;
 }
+
+let activeBookingsRequestId = 0;
 
 export const useCounselingStore = create<CounselingState>((set) => ({
     counselingTypes: [],
@@ -92,16 +114,17 @@ export const useCounselingStore = create<CounselingState>((set) => ({
     },
 
     checkAvailability: async (date: string, counselorType: string) => {
-        set({ isLoading: true, error: null });
+        set({ isLoadingSlots: true, error: null });
         try {
             const response = await apiClient.get(`${API_URL}/counseling/availability`, {
                 params: { date, counselorType }
             });
-            set({ isLoading: false });
+            set({ isLoadingSlots: false });
             return response.data?.data?.availableSlots || [];
         } catch (error: any) {
-            set({ isLoading: false, error: 'Failed to check availability' });
-            return [];
+            const message = error.response?.data?.message || 'Failed to check availability';
+            set({ isLoadingSlots: false, error: message });
+            throw new Error(message);
         }
     },
 
@@ -111,8 +134,18 @@ export const useCounselingStore = create<CounselingState>((set) => ({
             const response = await apiClient.post(`${API_URL}/counseling/book`, bookingData);
             set({ isLoading: false });
             if (response.data?.success) {
-                const bookingId = response.data?.data?.booking?._id;
-                return { success: true, message: 'Booking created', bookingId };
+                const booking = response.data?.data?.booking;
+                return {
+                    success: true,
+                    message: response.data?.message || 'Booking created',
+                    bookingId: booking?._id,
+                    status: booking?.status,
+                    isFree: Boolean(booking?.isFree),
+                    paymentRequired: booking?.status === 'pending' && !booking?.isFree,
+                    isWaitlisted: Boolean(response.data?.data?.isWaitlisted),
+                    waitlistRank: response.data?.data?.waitlistRank,
+                    amount: booking?.amount,
+                };
             }
             return { success: false, message: response.data?.message || 'Booking failed' };
         } catch (error: any) {
@@ -122,11 +155,11 @@ export const useCounselingStore = create<CounselingState>((set) => ({
         }
     },
 
-    createBookingOrder: async (bookingId: string, amount: number) => {
+    createBookingOrder: async (bookingId: string, amount?: number) => {
         try {
             const response = await apiClient.post(
                 `${API_URL}/payments/create-booking-order`,
-                { bookingId, amount }
+                amount === undefined ? { bookingId } : { bookingId, amount }
             );
             if (response.data?.success && response.data?.data) {
                 const d = response.data?.data;
@@ -195,17 +228,29 @@ export const useCounselingStore = create<CounselingState>((set) => ({
     },
 
     fetchMyBookings: async (status?: string) => {
+        const requestId = ++activeBookingsRequestId;
         set({ isLoadingBookings: true, errorBookings: null });
         try {
             const response = await apiClient.get(`${API_URL}/counseling/my-bookings`, {
-                params: status ? { status } : {}
+                params: status ? { status } : {},
+                timeout: 10000
             });
+            if (requestId !== activeBookingsRequestId) {
+                return [];
+            }
             set({ isLoadingBookings: false });
             return response.data?.data?.bookings || [];
         } catch (error: any) {
+            if (requestId !== activeBookingsRequestId) {
+                return [];
+            }
             set({ isLoadingBookings: false, errorBookings: error?.message || 'Failed to load bookings' });
             return [];
         }
+    },
+
+    abortBookingsRequest: () => {
+        activeBookingsRequestId++;
     },
 
     fetchBookingDetails: async (bookingId: string) => {
@@ -217,6 +262,96 @@ export const useCounselingStore = create<CounselingState>((set) => ({
             return null;
         } catch (error: any) {
             return null;
+        }
+    },
+
+    cancelBooking: async (bookingId: string, reason?: string) => {
+        set({ isLoading: true, error: null });
+        try {
+            const response = await apiClient.patch(`${API_URL}/counseling/${bookingId}/cancel`, { reason });
+            set({ isLoading: false });
+            if (response.data?.success) {
+                return {
+                    success: true,
+                    message: response.data?.message,
+                    refundStatus: response.data?.refundStatus ?? response.data?.data?.refundStatus,
+                };
+            }
+            return { success: false, message: response.data?.message || 'Cancellation failed' };
+        } catch (error: any) {
+            set({ isLoading: false, error: error.response?.data?.message || 'Cancellation failed' });
+            return { success: false, message: error.response?.data?.message || 'Cancellation failed' };
+        }
+    },
+
+    rescheduleBooking: async (bookingId: string, newDate: string, newTime: string, reason?: string) => {
+        set({ isLoading: true, error: null });
+        try {
+            const response = await apiClient.patch(`${API_URL}/counseling/${bookingId}/reschedule`, {
+                newDate,
+                newTime,
+                reason
+            });
+            set({ isLoading: false });
+            if (response.data?.success) {
+                return { success: true, message: response.data?.message };
+            }
+            return { success: false, message: response.data?.message || 'Reschedule failed' };
+        } catch (error: any) {
+            set({ isLoading: false, error: error.response?.data?.message || 'Reschedule failed' });
+            return { success: false, message: error.response?.data?.message || 'Reschedule failed' };
+        }
+    },
+
+    requestReschedule: async (bookingId: string, newDate: string, newTime: string, reason?: string) => {
+        set({ isLoading: true, error: null });
+        try {
+            const response = await apiClient.post(`${API_URL}/counseling/${bookingId}/reschedule-request`, {
+                newDate,
+                newTime,
+                reason
+            });
+            set({ isLoading: false });
+            if (response.data?.success) {
+                return { success: true, message: response.data?.message };
+            }
+            return { success: false, message: response.data?.message || 'Failed to submit reschedule request' };
+        } catch (error: any) {
+            set({ isLoading: false, error: error.response?.data?.message || 'Failed to submit reschedule request' });
+            return { success: false, message: error.response?.data?.message || 'Failed to submit reschedule request' };
+        }
+    },
+
+    respondToReschedule: async (bookingId: string, action: 'approve' | 'deny', responseNote?: string) => {
+        set({ isLoading: true, error: null });
+        try {
+            const response = await apiClient.post(`${API_URL}/counseling/${bookingId}/reschedule-respond`, {
+                action,
+                responseNote
+            });
+            set({ isLoading: false });
+            if (response.data?.success) {
+                return { success: true, message: response.data?.message };
+            }
+            return { success: false, message: response.data?.message || 'Failed to respond to reschedule request' };
+        } catch (error: any) {
+            set({ isLoading: false, error: error.response?.data?.message || 'Failed to respond to reschedule request' });
+            return { success: false, message: error.response?.data?.message || 'Failed to respond to reschedule request' };
+        }
+    },
+
+    submitFeedback: async (bookingId: string, feedback: { rating: number; comment?: string }) => {
+        set({ isLoading: true, error: null });
+        try {
+            const response = await apiClient.post(`${API_URL}/counseling/${bookingId}/feedback`, feedback);
+            set({ isLoading: false });
+            if (response.data?.success) {
+                return { success: true, message: response.data?.message };
+            }
+            return { success: false, message: response.data?.message || 'Feedback submission failed' };
+        } catch (error: any) {
+            set({ isLoading: false, error: error.response?.data?.message || 'Feedback submission failed' });
+            return { success: false, message: error.response?.data?.message || 'Feedback submission failed' };
         }
     }
 }));

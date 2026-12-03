@@ -128,6 +128,27 @@ const benefitSchema = new mongoose.Schema({
   },
 }, { _id: false });
 
+const previewVideoSchema = new mongoose.Schema({
+  title: {
+    type: String,
+    required: true,
+    trim: true,
+  },
+  videoUrl: {
+    type: String,
+    required: true,
+    trim: true,
+  },
+  thumbnailUrl: {
+    type: String,
+    default: null,
+  },
+  duration: {
+    type: String,
+    default: '',
+  },
+});
+
 const membershipPlanSchema = new mongoose.Schema({
   title: {
     type: String,
@@ -142,12 +163,7 @@ const membershipPlanSchema = new mongoose.Schema({
     trim: true,
     index: true,
   },
-  shortDescription: {
-    type: String,
-    default: '',
-    trim: true,
-  },
-  longDescription: {
+  description: {
     type: String,
     default: '',
     trim: true,
@@ -158,6 +174,23 @@ const membershipPlanSchema = new mongoose.Schema({
     default: 'draft',
   },
   displayOrder: {
+    type: Number,
+    default: 0,
+    index: true,
+  },
+  // Plan relationship model:
+  // - 'standalone': buyable on its own, never hidden by another plan.
+  // - 'tiered': part of a hierarchy; may include other tiered plans via
+  //   access.inheritedPlanIds.
+  planKind: {
+    type: String,
+    enum: ['standalone', 'tiered'],
+    default: 'standalone',
+    index: true,
+  },
+  // Ordering within the tier ladder (lower = lower tier). Used for sorting and
+  // for deciding upgrade direction. Ignored for standalone plans.
+  tierLevel: {
     type: Number,
     default: 0,
     index: true,
@@ -183,11 +216,16 @@ const membershipPlanSchema = new mongoose.Schema({
     type: [benefitSchema],
     default: [],
   },
+  previewVideos: {
+    type: [previewVideoSchema],
+    default: [],
+  },
 
 }, {
   timestamps: true,
 });
 
 membershipPlanSchema.index({ status: 1, displayOrder: 1, createdAt: -1 });
+membershipPlanSchema.index({ status: 1, planKind: 1, tierLevel: 1 });
 
 export const MembershipPlan = mongoose.model('MembershipPlan', membershipPlanSchema);

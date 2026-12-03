@@ -10,11 +10,14 @@ import {
     getUserPodcastPurchases,
     checkPodcastPurchaseStatus,
     getAdminAllPodcasts,
+    getAdminPodcastPurchases,
     toggleFavorite,
     getUserFavorites,
     checkFavoriteStatus,
 } from '../../controller/podcast/podcast.controller.js';
 import {
+    createPodcastOrder,
+    verifyPodcastPayment,
     createPodcastPaymentLink,
     confirmPodcastPayment,
     handlePodcastPaymentWebhook,
@@ -24,9 +27,16 @@ import { protectedRoutes } from '../../middleware/protectedRoutes.js';
 
 const router = express.Router();
 
+const optionalUserAuth = (req, res, next) => {
+    if (!req.headers.authorization && !req.cookies?.token) {
+        return next();
+    }
+    return protectedRoutes(req, res, next);
+};
+
 // Public routes (free podcasts only)
 router.get('/', getAllPodcasts);
-router.get('/:id/details', getPodcastDetails);
+router.get('/:id/details', optionalUserAuth, getPodcastDetails);
 
 // Protected routes (authenticated users get free + membership + purchased)
 router.get('/user/accessible', protectedRoutes, getUserAccessiblePodcasts);
@@ -35,6 +45,8 @@ router.get('/user/purchases', protectedRoutes, getUserPodcastPurchases);
 router.get('/:podcastId/purchase-status', protectedRoutes, checkPodcastPurchaseStatus);
 
 // Payment routes (protected)
+router.post('/:id/create-order', protectedRoutes, createPodcastOrder);
+router.post('/:id/verify-payment', protectedRoutes, verifyPodcastPayment);
 router.post('/:id/create-payment', protectedRoutes, createPodcastPaymentLink);
 router.post('/:id/confirm-payment', protectedRoutes, confirmPodcastPayment);
 router.post('/webhook/razorpay', handlePodcastPaymentWebhook);
@@ -46,6 +58,7 @@ router.get('/:id/favorite-status', protectedRoutes, checkFavoriteStatus);
 
 // Admin routes
 router.get('/admin/all', adminAuth, requireAdminOperation('podcasts', 'view'), getAdminAllPodcasts);
+router.get('/admin/purchases', adminAuth, requireAdminOperation('podcasts', 'view'), getAdminPodcastPurchases);
 router.post('/admin/create', adminAuth, requireAdminOperation('podcasts', 'create'), createPodcast);
 router.put('/admin/:id', adminAuth, requireAdminOperation('podcasts', 'edit'), updatePodcast);
 router.delete('/admin/:id', adminAuth, requireAdminOperation('podcasts', 'delete'), deletePodcast);

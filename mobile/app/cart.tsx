@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Image, ActivityIndicator, Alert, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useCartStore } from '../store/cartStore';
@@ -43,7 +43,7 @@ export default function CartScreen() {
         padding: 8,
     },
     clearText: {
-        color: '#EF4444',
+        color: colors.danger,
         fontWeight: '600',
     },
     headerActions: {
@@ -63,13 +63,13 @@ export default function CartScreen() {
         paddingHorizontal: 16,
     },
     myOrdersLinkText: {
-        color: '#3B82F6',
+        color: colors.primary,
         fontSize: 15,
         fontWeight: '600',
     },
     scrollContent: {
         padding: 16,
-        paddingBottom: 100,
+        paddingBottom: 180,
     },
     emptyText: {
         fontSize: 18,
@@ -78,7 +78,7 @@ export default function CartScreen() {
         marginBottom: 24,
     },
     startShoppingButton: {
-        backgroundColor: '#EAB308',
+        backgroundColor: colors.text,
         paddingHorizontal: 24,
         paddingVertical: 12,
         borderRadius: 24,
@@ -99,6 +99,8 @@ export default function CartScreen() {
         shadowOpacity: 0.05,
         shadowRadius: 4,
         elevation: 2,
+        borderWidth: 1,
+        borderColor: colors.border,
     },
     itemImageContainer: {
         width: 80,
@@ -156,11 +158,95 @@ export default function CartScreen() {
         marginLeft: 'auto',
         padding: 4,
     },
+    couponCard: {
+        backgroundColor: colors.surface,
+        borderRadius: 12,
+        padding: 14,
+        marginBottom: 16,
+        borderWidth: 1,
+        borderColor: colors.border,
+    },
+    couponTitleRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 8,
+        marginBottom: 10,
+    },
+    couponTitle: {
+        fontSize: 14,
+        fontWeight: '700',
+        color: colors.text,
+    },
+    couponInputRow: {
+        flexDirection: 'row',
+        gap: 8,
+    },
+    couponInput: {
+        flex: 1,
+        borderWidth: 1,
+        borderColor: colors.border,
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+        fontSize: 14,
+        color: colors.text,
+        backgroundColor: colors.surfaceSecondary,
+    },
+    couponButton: {
+        backgroundColor: colors.primary,
+        borderRadius: 10,
+        paddingHorizontal: 16,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
+    couponButtonText: {
+        color: '#FFFFFF',
+        fontSize: 13,
+        fontWeight: '700',
+    },
+    couponAppliedRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: 'rgba(16, 185, 129, 0.10)',
+        borderRadius: 10,
+        paddingHorizontal: 12,
+        paddingVertical: 10,
+    },
+    couponAppliedText: {
+        fontSize: 13,
+        fontWeight: '700',
+        color: colors.success,
+    },
+    couponRemoveText: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: colors.danger,
+    },
+    couponError: {
+        marginTop: 8,
+        fontSize: 12,
+        color: colors.danger,
+    },
+    offerAppliedRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: 6,
+        marginTop: 8,
+    },
+    offerAppliedText: {
+        fontSize: 12,
+        fontWeight: '600',
+        color: colors.success,
+        flex: 1,
+    },
     summaryCard: {
         backgroundColor: colors.surface,
         borderRadius: 12,
         padding: 16,
         marginTop: 8,
+        borderWidth: 1,
+        borderColor: colors.border,
     },
     summaryRow: {
         flexDirection: 'row',
@@ -189,27 +275,27 @@ export default function CartScreen() {
     totalValue: {
         fontSize: 18,
         fontWeight: '700',
-        color: '#EAB308',
+        color: colors.text,
     },
     referralBanner: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#FFFBEB',
+        backgroundColor: colors.surfaceSecondary,
         borderRadius: 12,
         padding: 12,
         marginTop: 12,
         gap: 8,
         borderWidth: 1,
-        borderColor: '#FDE68A',
+        borderColor: colors.border,
     },
     referralBannerText: {
         flex: 1,
         fontSize: 13,
-        color: '#92400E',
+        color: colors.text,
     },
     referralBannerValue: {
         fontWeight: '700',
-        color: '#EAB308',
+        color: colors.warning,
     },
     footer: {
         position: 'absolute',
@@ -220,6 +306,11 @@ export default function CartScreen() {
         padding: 16,
         borderTopWidth: 1,
         borderTopColor: colors.border,
+        shadowColor: '#000',
+        shadowOffset: { width: 0, height: -3 },
+        shadowOpacity: 0.1,
+        shadowRadius: 6,
+        elevation: 8,
     },
     checkoutButton: {
         backgroundColor: colors.text,
@@ -235,9 +326,16 @@ export default function CartScreen() {
         fontSize: 16,
         fontWeight: '700',
     },
-});
+  });
     const router = useRouter();
-    const { cart, fetchCart, updateCartItem, removeFromCart, clearCart, isLoading } = useCartStore();
+    const {
+        cart,
+        fetchCart,
+        updateCartItem,
+        removeFromCart,
+        clearCart,
+        isLoading,
+    } = useCartStore();
     const [updatingItemId, setUpdatingItemId] = useState<string | null>(null);
     const [referralPoints, setReferralPoints] = useState(0);
     const insets = useSafeAreaInsets();
@@ -289,7 +387,7 @@ export default function CartScreen() {
     if (isLoading && !cart) {
         return (
             <View style={[styles.container, styles.center]}>
-                <ActivityIndicator size="large" color="#EAB308" />
+                <ActivityIndicator size="large" color={colors.primary} />
             </View>
         );
     }
@@ -303,7 +401,7 @@ export default function CartScreen() {
                     <Text style={styles.startShoppingText}>Start Shopping</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={styles.myOrdersLink} onPress={() => router.push('/orders')}>
-                    <Ionicons name="receipt-outline" size={18} color="#3B82F6" />
+                    <Ionicons name="receipt-outline" size={18} color={colors.primary} />
                     <Text style={styles.myOrdersLinkText}>My Orders</Text>
                 </TouchableOpacity>
             </View>
@@ -359,7 +457,7 @@ export default function CartScreen() {
 
                                 <View style={styles.quantityBox}>
                                     {updatingItemId === item._id ? (
-                                        <ActivityIndicator size="small" color="#EAB308" />
+                                        <ActivityIndicator size="small" color={colors.primary} />
                                     ) : (
                                         <Text style={styles.quantityText}>{item.quantity}</Text>
                                     )}
@@ -377,15 +475,25 @@ export default function CartScreen() {
                                     style={styles.removeBtn}
                                     onPress={() => handleRemove(item._id)}
                                 >
-                                    <Ionicons name="trash-outline" size={18} color="#EF4444" />
+                                    <Ionicons name="trash-outline" size={18} color={colors.danger} />
                                 </TouchableOpacity>
                             </View>
                         </View>
                     </View>
                 ))}
 
-                {/* Coupons & Offers */}
+                {/* Coupon / Offer */}
                 <CouponSection variant="cart" />
+                {cart.offer?.title && (
+                    <View style={[styles.couponCard, { marginTop: 8 }]}>
+                        <View style={styles.offerAppliedRow}>
+                            <Ionicons name="sparkles-outline" size={14} color={colors.success} />
+                            <Text style={styles.offerAppliedText}>
+                                Offer applied automatically: {cart.offer.title}
+                            </Text>
+                        </View>
+                    </View>
+                )}
 
                 {/* Summary */}
                 <View style={styles.summaryCard}>
@@ -395,12 +503,18 @@ export default function CartScreen() {
                     </View>
                     <View style={styles.summaryRow}>
                         <Text style={styles.summaryLabel}>Discount</Text>
-                        <Text style={[styles.summaryValue, { color: '#10B981' }]}>-₹{cart.discount}</Text>
+                        <Text style={[styles.summaryValue, { color: colors.success }]}>-₹{cart.discount}</Text>
                     </View>
-                    {cart.shippingCost > 0 && (
+                    {(cart.tax ?? 0) > 0 && (
+                        <View style={styles.summaryRow}>
+                            <Text style={styles.summaryLabel}>Tax (GST)</Text>
+                            <Text style={styles.summaryValue}>+₹{Number(cart.tax).toFixed(2)}</Text>
+                        </View>
+                    )}
+                    {(cart.shippingCharge ?? cart.shippingCost ?? 0) > 0 && (
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Shipping</Text>
-                            <Text style={styles.summaryValue}>₹{cart.shippingCost}</Text>
+                            <Text style={styles.summaryValue}>₹{cart.shippingCharge ?? cart.shippingCost}</Text>
                         </View>
                     )}
                     <View style={styles.divider} />
@@ -416,7 +530,7 @@ export default function CartScreen() {
                         style={styles.referralBanner}
                         onPress={() => router.push('/checkout')}
                     >
-                        <Ionicons name="gift-outline" size={18} color="#EAB308" />
+                        <Ionicons name="gift-outline" size={18} color={colors.warning} />
                         <Text style={styles.referralBannerText}>
                             You have <Text style={styles.referralBannerValue}>{referralPoints} referral points</Text> — redeem at checkout
                         </Text>

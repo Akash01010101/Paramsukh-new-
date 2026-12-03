@@ -24,6 +24,21 @@ export interface UIMembershipPlan {
     eligibleCourseIds: string[];
     eligibleCategories: string[];
   };
+  courseCount?: number;
+  previewVideos?: PreviewVideo[];
+  planKind?: 'standalone' | 'tiered';
+  tierLevel?: number;
+  isOwned?: boolean;
+  isCovered?: boolean;
+  coveredBy?: string[];
+  isUpgrade?: boolean;
+}
+
+export interface PreviewVideo {
+  title: string;
+  videoUrl: string;
+  thumbnailUrl?: string | null;
+  duration?: string;
 }
 
 export interface EligibleCoursePreview {
@@ -86,7 +101,7 @@ const mapParentPlan = (plan: any): UIMembershipPlan => {
     price: Number(plan?.pricing?.oneTime?.amount || 0),
     color,
     gradient: defaultVisual.gradient,
-    tagline: plan?.shortDescription || (plan?.isLifetime ? 'Lifetime access' : `${Number(plan?.validityDays || 365)} days validity`),
+    tagline: plan?.description || plan?.shortDescription || (plan?.isLifetime ? 'Lifetime access' : `${Number(plan?.validityDays || 365)} days validity`),
     displayOrder: typeof plan?.displayOrder === 'number' ? plan.displayOrder : undefined,
     inheritedPlanIds: Array.isArray(plan?.inheritedPlanIds)
       ? plan.inheritedPlanIds.map((id: any) => String(typeof id === 'object' ? id?._id || id : id)).filter(Boolean)
@@ -101,6 +116,21 @@ const mapParentPlan = (plan: any): UIMembershipPlan => {
           eligibleCategories: plan.access.courseSelection.eligibleCategories || [],
         }
       : undefined,
+    courseCount: Number(plan?.courseCount || 0),
+    previewVideos: (Array.isArray(plan?.previewVideos) ? plan.previewVideos : [])
+      .map((video: any) => ({
+        title: String(video?.title || ''),
+        videoUrl: String(video?.videoUrl || ''),
+        thumbnailUrl: video?.thumbnailUrl || null,
+        duration: video?.duration || '',
+      }))
+      .filter((video: PreviewVideo) => !!video.videoUrl),
+    planKind: plan?.planKind === 'tiered' ? 'tiered' : 'standalone',
+    tierLevel: Number(plan?.tierLevel || 0),
+    isOwned: !!plan?.isOwned,
+    isCovered: !!plan?.isCovered,
+    coveredBy: Array.isArray(plan?.coveredBy) ? plan.coveredBy.map((s: any) => String(s)) : [],
+    isUpgrade: !!plan?.isUpgrade,
   };
 };
 
@@ -120,6 +150,24 @@ export const fetchPublicMembershipPlans = async (): Promise<UIMembershipPlan[]> 
     return mapped;
   } catch (error: any) {
     console.error('[MembershipPlans] Failed to fetch plans:', error?.message || error);
+    throw error;
+  }
+};
+
+export const fetchEligibleMembershipPlans = async (): Promise<UIMembershipPlan[]> => {
+  try {
+    const response = await apiClient.get('/membership-plans/eligible');
+    const plans = response.data?.data;
+
+    if (!Array.isArray(plans) || plans.length === 0) {
+      return [];
+    }
+
+    return plans
+      .map((plan: any) => mapParentPlan(plan))
+      .filter((plan) => !!plan.id);
+  } catch (error: any) {
+    console.error('[MembershipPlans] Failed to fetch eligible plans:', error?.message || error);
     throw error;
   }
 };

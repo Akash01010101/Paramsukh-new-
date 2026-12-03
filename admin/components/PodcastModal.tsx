@@ -38,6 +38,8 @@ interface PodcastModalProps {
 
 const CATEGORIES = ['Meditation', 'Discourse', 'Scripture', 'Mindfulness', 'Mantra', 'Other'];
 
+const idOf = (value: any) => String(typeof value === 'object' ? value?._id : value || '').trim();
+
 export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: PodcastModalProps) {
     const [loading, setLoading] = useState(false);
     const [uploadingVideo, setUploadingVideo] = useState(false);
@@ -80,7 +82,7 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                 ...podcast,
                 source: normalizedSource,
                 accessType: isYoutube && podcast.accessType === 'paid' ? 'free' : (podcast.accessType || 'free'),
-                requiredMemberships: (podcast.requiredMemberships || []).map((m: any) => typeof m === 'string' ? m : m?._id).filter(Boolean),
+                requiredMemberships: (podcast.requiredMemberships || []).map(idOf).filter(Boolean),
                 price: isYoutube ? 0 : (podcast.price || 0),
                 currencyCode: podcast.currencyCode || 'INR',
             });
@@ -110,11 +112,9 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
     const fetchMemberships = async () => {
         setLoadingMemberships(true);
         try {
-            const response = await apiClient.get('/api/membership-plans');
+            const response = await apiClient.get('/api/membership-plans/public');
             if (response.data?.success) {
-                const raw = response.data.data;
-                const list = Array.isArray(raw) ? raw : (raw?.plans || []);
-                setMemberships(list.filter((p: any) => p.status !== 'archived'));
+                setMemberships(response.data.data || []);
             }
         } catch (error) {
             console.error('Error fetching memberships:', error);
@@ -140,11 +140,15 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
         const formDataObj = new FormData();
 
         if (type === 'video') {
+            const isAudio = file.type.startsWith('audio/');
             setUploadingVideo(true);
-            formDataObj.append('video', file);
+            formDataObj.append(isAudio ? 'audio' : 'video', file);
 
             try {
-                const response = await apiClient.post('/api/upload/video', formDataObj);
+                const response = await apiClient.post(
+                    isAudio ? '/api/upload/audio' : '/api/upload/video',
+                    formDataObj
+                );
 
                 if (response.data?.success) {
                     const { url, duration } = response.data.data;
@@ -153,21 +157,21 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                         videoUrl: url,
                         duration: duration ? formatDuration(duration) : prev.duration
                     }));
-                    toast.success('Video uploaded successfully');
+                    toast.success(isAudio ? 'Audio uploaded successfully' : 'Video uploaded successfully');
                 }
             } catch (error) {
-                console.error('Video upload error:', error);
-                toast.error('Failed to upload video');
+                console.error('Media upload error:', error);
+                const axiosError = error as { response?: { data?: { message?: string; error?: string } } };
+                toast.error(axiosError.response?.data?.error || axiosError.response?.data?.message || 'Failed to upload media');
             } finally {
                 setUploadingVideo(false);
             }
         } else {
             setUploadingImage(true);
             formDataObj.append('image', file);
-            formDataObj.append('folder', 'podcasts/thumbnails');
 
             try {
-                const response = await apiClient.post('/api/upload/image', formDataObj, {
+                const response = await apiClient.post('/api/upload/image?folder=podcasts/thumbnails', formDataObj, {
                     headers: { 'Content-Type': 'multipart/form-data' }
                 });
 
@@ -192,13 +196,16 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
         setLoading(true);
 
         try {
-            const payload: Podcast = { ...formData };
+            const payload: Podcast = {
+                ...formData,
+                requiredMemberships: (formData.requiredMemberships || []).map(idOf).filter(Boolean),
+            };
 
-            // YouTube podcasts cannot be pay-per-item ('paid'), but can be 'free' or 'membership'.
-            if (payload.source === 'youtube') {
-                if (payload.accessType === 'paid') {
-                    payload.accessType = 'free';
-                }
+            // YouTube podcasts cannot be one-time paid, but can be free or membership-restricted.
+            if (payload.source === 'youtube' && payload.accessType === 'paid') {
+                payload.accessType = 'free';
+                payload.price = 0;
+            } else if (payload.source === 'youtube') {
                 payload.price = 0;
                 if (payload.accessType !== 'membership') {
                     payload.requiredMemberships = [];
@@ -340,8 +347,7 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                                         onChange={() => setFormData({
                                             ...formData,
                                             source: 'youtube',
-                                            accessType: 'free',
-                                            requiredMemberships: [],
+                                            accessType: formData.accessType === 'paid' ? 'free' : formData.accessType,
                                             price: 0,
                                         })}
                                         className="w-4 h-4"
@@ -421,12 +427,12 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                                     {uploadingVideo ? (
                                         <div className="flex flex-col items-center justify-center text-blue-600">
                                             <Loader2 className="w-8 h-8 animate-spin mb-2" />
-                                            <span className="text-sm font-medium">Uploading video...</span>
+                                            <span className="text-sm font-medium">Uploading media...</span>
                                         </div>
                                     ) : formData.videoUrl ? (
                                         <div className="flex flex-col items-center justify-center text-green-600">
                                             <VideoIcon className="w-8 h-8 mb-2" />
-                                            <span className="text-sm font-medium">Video uploaded</span>
+                                            <span className="text-sm font-medium">Media uploaded</span>
                                         </div>
                                     ) : (
                                         <div className="flex flex-col items-center justify-center text-gray-500">
@@ -464,9 +470,14 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                                 className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent outline-none transition text-black"
                             >
                                 <option value="free">🔓 Free (Everyone)</option>
-                                <option value="membership">🔐 Selected Memberships Only</option>
+                                <option value="membership">🔐 Membership Only</option>
                                 {formData.source !== 'youtube' && <option value="paid">💰 Paid</option>}
                             </select>
+                            {formData.source === 'youtube' && (
+                                <p className="text-xs text-gray-500 mt-1">
+                                    YouTube podcasts can be Free or restricted to selected Membership plans.
+                                </p>
+                            )}
                         </div>
 
                         {/* Price (for paid podcasts) */}
@@ -587,6 +598,7 @@ export default function PodcastModal({ isOpen, onClose, podcast, onSuccess }: Po
                                             )}
                                         </div>
                                     )}
+                                    <p className="text-xs text-gray-400 mt-1.5">Recommended: 500 × 500 px (1:1 square ratio)</p>
                                 </div>
 
                                 {/* Preview */}

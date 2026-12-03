@@ -89,6 +89,19 @@ export const validateMongoId = [
 ];
 
 /**
+ * Validate one or more route params as Mongo ObjectIds.
+ * Usage: router.get('/x/:postId', validateMongoIdParams('postId'), handler)
+ */
+export const validateMongoIdParams = (...paramNames) => [
+  ...paramNames.map((name) =>
+    param(name)
+      .isMongoId()
+      .withMessage(`Invalid ${name} format`)
+  ),
+  handleValidationErrors
+];
+
+/**
  * Event Validators
  */
 export const validateCreateEvent = [
@@ -97,6 +110,7 @@ export const validateCreateEvent = [
     .isLength({ min: 3, max: 200 })
     .withMessage('Event title must be between 3 and 200 characters'),
   body('description')
+    .optional({ checkFalsy: true })
     .trim()
     .isLength({ min: 10 })
     .withMessage('Event description must be at least 10 characters'),
@@ -111,9 +125,8 @@ export const validateCreateEvent = [
     .isISO8601()
     .withMessage('Start time must be a valid datetime'),
   body('location')
-    .trim()
-    .notEmpty()
-    .withMessage('Location is required'),
+    .optional({ checkFalsy: true })
+    .trim(),
   body('category')
     .trim()
     .notEmpty()
@@ -126,6 +139,76 @@ export const validateCreateEvent = [
     .optional()
     .isFloat({ min: 0 })
     .withMessage('Price must be a non-negative number'),
+  body('earlyBirdPrice')
+    .optional({ nullable: true })
+    .isFloat({ min: 0 })
+    .withMessage('Early bird price must be a non-negative number'),
+  body('endTime')
+    .optional({ nullable: true })
+    .isISO8601()
+    .withMessage('End time must be a valid datetime'),
+  body('registrationDeadline')
+    .optional({ nullable: true })
+    .isISO8601()
+    .withMessage('Registration deadline must be a valid datetime'),
+  body('currency')
+    .optional()
+    .isIn(['INR', 'USD', 'EUR'])
+    .withMessage('Currency must be one of INR, USD, EUR'),
+  handleValidationErrors
+];
+
+/**
+ * Update event validator — same rules, every field optional.
+ */
+export const validateUpdateEvent = [
+  body('title')
+    .optional()
+    .trim()
+    .isLength({ min: 3, max: 200 })
+    .withMessage('Event title must be between 3 and 200 characters'),
+  body('description')
+    .optional({ checkFalsy: true })
+    .trim()
+    .isLength({ min: 10 })
+    .withMessage('Event description must be at least 10 characters'),
+  body('eventDate')
+    .optional()
+    .isISO8601()
+    .withMessage('Event date must be a valid date'),
+  body('eventTime')
+    .optional()
+    .trim()
+    .notEmpty()
+    .withMessage('Event time cannot be empty'),
+  body('startTime')
+    .optional()
+    .isISO8601()
+    .withMessage('Start time must be a valid datetime'),
+  body('endTime')
+    .optional({ nullable: true })
+    .isISO8601()
+    .withMessage('End time must be a valid datetime'),
+  body('registrationDeadline')
+    .optional({ nullable: true })
+    .isISO8601()
+    .withMessage('Registration deadline must be a valid datetime'),
+  body('maxAttendees')
+    .optional({ nullable: true })
+    .isInt({ min: 1 })
+    .withMessage('Max attendees must be at least 1'),
+  body('price')
+    .optional()
+    .isFloat({ min: 0 })
+    .withMessage('Price must be a non-negative number'),
+  body('earlyBirdPrice')
+    .optional({ nullable: true })
+    .isFloat({ min: 0 })
+    .withMessage('Early bird price must be a non-negative number'),
+  body('currency')
+    .optional()
+    .isIn(['INR', 'USD', 'EUR'])
+    .withMessage('Currency must be one of INR, USD, EUR'),
   handleValidationErrors
 ];
 
@@ -271,6 +354,19 @@ export const validateCreatePost = [
     .trim()
     .isLength({ min: 1, max: 5000 })
     .withMessage('Post content must be between 1 and 5000 characters'),
+  body('postType')
+    .optional()
+    .isIn(['discussion', 'question', 'mentor'])
+    .withMessage('Post type must be discussion, question, or mentor'),
+  body('title')
+    .optional({ nullable: true, checkFalsy: true })
+    .trim()
+    .isLength({ min: 5, max: 200 })
+    .withMessage('Question title must be between 5 and 200 characters'),
+  body('assignedMentorId')
+    .optional({ nullable: true, checkFalsy: true })
+    .isMongoId()
+    .withMessage('Assigned mentor id must be a valid mentor id'),
   body('images')
     .optional()
     .isArray({ max: 10 })

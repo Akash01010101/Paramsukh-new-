@@ -8,7 +8,7 @@ import {
   BookOpen, Calendar, ShoppingCart, Package, MessageSquare,
   Mic, Settings, Target, Megaphone, Filter, Clock,
   Search, LayoutDashboard, Sparkles, ChevronRight, BellOff,
-  ClipboardList, Star
+  ClipboardList, Star, Link2, AlertCircle, FlaskConical
 } from 'lucide-react';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -36,6 +36,26 @@ interface Section {
   border: string;
   filters?: { key: string; label: string; placeholder: string }[];
 }
+
+interface DeepLinkFetchOptions {
+  path: string;
+  params?: Record<string, string>;
+  pick: (data: any) => any[];
+  label: (item: any) => string;
+  id?: (item: any) => string;
+}
+
+interface DeepLink {
+  value: string;
+  label: string;
+  group: string;
+  param?: string;
+  idPlaceholder?: string;
+  id?: string;
+  fetchOptions?: DeepLinkFetchOptions;
+}
+
+const deepLinkKey = (d: DeepLink) => d.id ?? d.value;
 
 // ─── Config ──────────────────────────────────────────────────────────────────
 
@@ -88,6 +108,58 @@ const TEMPLATES = [
   { icon: '🔔', title: 'App Update Alert',     message: "We've improved your experience with new features. Update the app today!" },
 ];
 
+// Destinations the mobile app actually accepts (mirrors mobile/utils/notificationNavigation.ts).
+// Anything outside this list silently falls back to the Notifications screen.
+const DEEP_LINKS: DeepLink[] = [
+  { value: '/(home)/my-membership', label: 'My Membership',      group: 'Membership & Account' },
+  { value: '/(home)/my-progress',   label: 'My Progress',        group: 'Membership & Account' },
+  { value: '/(home)/referral',      label: 'Referral Program',   group: 'Membership & Account' },
+  { value: '/(home)/settings',      label: 'Settings',           group: 'Membership & Account' },
+
+  { value: '/(home)/courses',       label: 'Courses (list)',     group: 'Content' },
+  { value: '/course-detail',        label: 'Course Detail',      group: 'Content', param: 'id',          idPlaceholder: 'Course ID',
+    fetchOptions: { path: '/api/courses/all', params: { limit: '100' }, pick: (d) => d?.courses || [], label: (c) => c?.title } },
+  { id: 'live-session', value: '/course-detail', label: 'Live Session', group: 'Content', param: 'id',       idPlaceholder: 'Course ID',
+    fetchOptions: { path: '/api/livesessions/upcoming', params: { limit: '50' }, pick: (d) => d?.liveSessions || [], id: (s) => s?.courseId, label: (s) => [s?.title, s?.courseTitle].filter(Boolean).join(' — ') } },
+  { value: '/(home)/events',        label: 'Events (list)',      group: 'Content' },
+  { value: '/event-detail',         label: 'Event Detail',       group: 'Content', param: 'eventId',     idPlaceholder: 'Event ID',
+    fetchOptions: { path: '/api/events/all', params: { limit: '100' }, pick: (d) => d?.events || [], label: (e) => e?.title } },
+  { value: '/(home)/podcasts',      label: 'Podcasts',           group: 'Content', param: 'podcastId',   idPlaceholder: 'Podcast ID (optional)',
+    fetchOptions: { path: '/api/podcasts/admin/all', pick: (d) => d?.data?.podcasts || [], label: (p) => p?.title } },
+  { value: '/blogs',                label: 'Blogs (list)',       group: 'Content' },
+  { value: '/blog-detail',          label: 'Blog Detail',        group: 'Content', param: 'id',          idPlaceholder: 'Blog ID',
+    fetchOptions: { path: '/api/blogs', params: { limit: '50' }, pick: (d) => d?.data?.blogs || [], label: (b) => b?.title } },
+  { value: '/(home)/community',     label: 'Community',          group: 'Content' },
+
+  { value: '/shops',                label: 'Shops (list)',       group: 'Commerce' },
+  { value: '/shop-detail',          label: 'Shop Detail',        group: 'Commerce', param: 'shopId',     idPlaceholder: 'Shop ID',
+    fetchOptions: { path: '/api/shops', params: { limit: '100' }, pick: (d) => d?.data?.shops || [], label: (s) => s?.name } },
+  { value: '/product-detail',       label: 'Product Detail',     group: 'Commerce', param: 'productId',  idPlaceholder: 'Product ID',
+    fetchOptions: { path: '/api/products', params: { limit: '100' }, pick: (d) => d?.data?.products || [], label: (p) => p?.name } },
+  { value: '/orders',               label: 'My Orders',          group: 'Commerce' },
+  { value: '/order-detail',         label: 'Order Detail',       group: 'Commerce', param: 'orderId',    idPlaceholder: 'Order ID',
+    fetchOptions: { path: '/api/orders/all', params: { limit: '100' }, pick: (d) => d?.data?.orders || d?.orders || [], label: (o) => [o?.orderNumber, o?.user?.displayName].filter(Boolean).join(' — ') || 'Order' } },
+  { value: '/donations',            label: 'Donations',          group: 'Commerce' },
+
+  { value: '/counseling',           label: 'Counseling (list)',  group: 'Support & Care' },
+  { value: '/counseling-detail',    label: 'Counseling Detail',  group: 'Support & Care', param: 'bookingId', idPlaceholder: 'Booking ID',
+    fetchOptions: { path: '/api/counseling/all', params: { limit: '200' }, pick: (d) => d?.data?.bookings || [], label: (b) => b?.bookingTitle || b?.userPhone || 'Counseling session' } },
+  { value: '/(home)/help-support',  label: 'Help & Support',     group: 'Support & Care' },
+  { value: '/(home)/notifications', label: 'Notifications',      group: 'Support & Care' },
+];
+
+const DEEP_LINK_GROUPS = Array.from(new Set(DEEP_LINKS.map(d => d.group)));
+
+// Dev-only one-click deep-link test pushes (route paths the app resolves; ids are from the dev DB).
+const DEV_DEEP_LINKS: { label: string; actionUrl: string }[] = [
+  { label: 'Product detail', actionUrl: '/product-detail?productId=6acbae05d400f43676a5e932' },
+  { label: 'Course detail',  actionUrl: '/course-detail?id=6ac77ae2b896cdae1ba62178' },
+  { label: 'Event detail',   actionUrl: '/event-detail?eventId=6acbb92cd400f43676a5e9ee' },
+  { label: 'Community',      actionUrl: '/(home)/community' },
+  { label: 'My Membership',  actionUrl: '/(home)/my-membership' },
+  { label: 'Settings',       actionUrl: '/(home)/settings' },
+];
+
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 function timeAgo(d: string) {
@@ -115,6 +187,7 @@ export default function NotificationsPage() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [sendingQuote, setSendingQuote] = useState(false);
   const [sendMode, setSendMode] = useState<SendMode>('broadcast');
   const [section, setSection] = useState<Section>(SECTIONS[0]);
   const [sectionFilters, setSectionFilters] = useState<Record<string, string>>({});
@@ -122,10 +195,56 @@ export default function NotificationsPage() {
 
   const [form, setForm] = useState({
     title: '', message: '', type: 'general',
-    priority: 'medium', icon: '🔔', actionUrl: '',
+    priority: 'medium', icon: '🔔',
   });
+  const [deepLink, setDeepLink] = useState('');
+  const [deepLinkId, setDeepLinkId] = useState('');
+  const [sendingTest, setSendingTest] = useState<string | null>(null);
 
   const patch = (f: Partial<typeof form>) => setForm(p => ({ ...p, ...f }));
+
+  const selectedDeepLink = DEEP_LINKS.find(d => deepLinkKey(d) === deepLink);
+  const actionUrl = !selectedDeepLink
+    ? ''
+    : selectedDeepLink.param && deepLinkId.trim()
+      ? `${selectedDeepLink.value}?${selectedDeepLink.param}=${encodeURIComponent(deepLinkId.trim())}`
+      : selectedDeepLink.value;
+
+  const [pickerItems, setPickerItems] = useState<{ id: string; label: string }[]>([]);
+  const [pickerLoading, setPickerLoading] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const opts = DEEP_LINKS.find(d => deepLinkKey(d) === deepLink)?.fetchOptions;
+    if (!opts) {
+      setPickerItems([]);
+      setPickerError(null);
+      setPickerLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setPickerItems([]);
+    setPickerError(null);
+    setPickerLoading(true);
+    apiClient.get(opts.path, { params: opts.params })
+      .then(res => {
+        if (cancelled) return;
+        const items = (opts.pick(res.data) || [])
+          .map((item: any) => {
+            const itemId = String((opts.id ? opts.id(item) : item?._id) || '');
+            return { id: itemId, label: opts.label(item) || itemId };
+          })
+          .filter((item: { id: string }) => item.id);
+        setPickerItems(items);
+      })
+      .catch((err: any) => {
+        if (!cancelled) setPickerError(err.response?.data?.message || 'Could not load the list');
+      })
+      .finally(() => {
+        if (!cancelled) setPickerLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [deepLink]);
 
   useEffect(() => { load(); }, []);
 
@@ -148,7 +267,7 @@ export default function NotificationsPage() {
         await apiClient.post('/api/notifications/broadcast', {
           title: form.title, message: form.message,
           type: form.type, priority: form.priority,
-          icon: form.icon, actionUrl: form.actionUrl || undefined,
+          icon: form.icon, actionUrl: actionUrl || undefined,
         });
         toast.success('📢 Broadcast sent to all users!');
       } else {
@@ -158,16 +277,37 @@ export default function NotificationsPage() {
           title: form.title, message: form.message,
           section: section.id, filters: cleanFilters,
           type: form.type, priority: form.priority,
-          icon: form.icon, actionUrl: form.actionUrl || undefined,
+          icon: form.icon, actionUrl: actionUrl || undefined,
         });
         const count = r.data.data?.recipientCount ?? 0;
         toast.success(`✅ Sent to ${count} user${count !== 1 ? 's' : ''} in ${section.label}`);
       }
-      patch({ title: '', message: '', actionUrl: '' });
+      patch({ title: '', message: '' });
+      setDeepLink('');
+      setDeepLinkId('');
       setTimeout(load, 700);
     } catch (err: any) {
       toast.error(err.response?.data?.message || 'Failed to send');
     } finally { setSending(false); }
+  };
+
+  // Dev-only: one click → real broadcast push carrying a preset deep link.
+  const sendTestDeepLink = async (label: string, actionUrl: string) => {
+    setSendingTest(label);
+    try {
+      await apiClient.post('/api/notifications/broadcast', {
+        title: `🧪 Test: ${label}`,
+        message: `Open ${label} — dev deep-link test push.`,
+        type: 'system',
+        priority: 'high',
+        icon: '🧪',
+        actionUrl,
+      });
+      toast.success(`Test push sent → ${actionUrl}`);
+      setTimeout(load, 700);
+    } catch (err: any) {
+      toast.error(err.response?.data?.message || 'Failed to send test push');
+    } finally { setSendingTest(null); }
   };
 
   const onDelete = async (id: string) => {
@@ -191,6 +331,20 @@ export default function NotificationsPage() {
     n.message.toLowerCase().includes(search.toLowerCase())
   );
 
+  const sendDailyMotivation = async () => {
+    if (sendingQuote) return;
+    setSendingQuote(true);
+    try {
+      const res = await apiClient.post('/api/notifications/automation/daily-quote');
+      toast.success(res.data?.message || 'Daily motivation sent');
+      await load();
+    } catch (error: any) {
+      toast.error(error?.response?.data?.message || 'Failed to send daily motivation');
+    } finally {
+      setSendingQuote(false);
+    }
+  };
+
   const unread = notifications.filter(n => !n.isRead).length;
   const SectionIcon = section.icon;
 
@@ -208,6 +362,15 @@ export default function NotificationsPage() {
         </div>
         {/* Stat chips */}
         <div className="hidden sm:flex items-center gap-3">
+          <button
+            type="button"
+            onClick={sendDailyMotivation}
+            disabled={sendingQuote}
+            className="flex items-center gap-2 rounded-xl bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-700 hover:bg-amber-100 disabled:opacity-60"
+          >
+            <Sparkles className="w-4 h-4" />
+            {sendingQuote ? 'Sending...' : 'Send Daily Motivation'}
+          </button>
           {[
             { label: 'Total', val: notifications.length, cls: 'bg-gray-100 text-secondary' },
             { label: 'Unread', val: unread, cls: 'bg-primary/10 text-primary' },
@@ -226,6 +389,32 @@ export default function NotificationsPage() {
 
         {/* ════════════ LEFT — Compose Panel ════════════ */}
         <div className="w-[440px] flex-shrink-0 flex flex-col gap-0 overflow-y-auto pr-1">
+
+          {/* DEV ONLY — one-click deep-link test push */}
+          {process.env.NODE_ENV === 'development' && (
+            <div className="mb-5 bg-amber-50 border-2 border-dashed border-amber-300 rounded-2xl p-4">
+              <p className="text-sm font-bold text-amber-800 flex items-center gap-2 mb-1">
+                <FlaskConical className="w-4 h-4" /> Dev · one-click deep-link push
+              </p>
+              <p className="text-[11px] text-amber-700 mb-3">
+                Dev mode only. Sends a real broadcast, tap the notification on your phone to land on the screen.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {DEV_DEEP_LINKS.map(d => (
+                  <button
+                    key={d.label}
+                    type="button"
+                    disabled={sendingTest !== null}
+                    onClick={() => sendTestDeepLink(d.label, d.actionUrl)}
+                    className="px-3 py-1.5 bg-white border border-amber-300 hover:bg-amber-100 text-xs font-semibold text-amber-800 rounded-lg transition disabled:opacity-50"
+                  >
+                    {sendingTest === d.label ? 'Sending…' : d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           <form onSubmit={handleSend} className="flex flex-col gap-5">
 
             {/* Mode toggle */}
@@ -389,19 +578,76 @@ export default function NotificationsPage() {
                 </div>
               </div>
 
-              {/* Action URL */}
+              {/* Deep Link */}
               <div>
-                <label className="block text-xs font-medium text-accent mb-1">
+                <label className="block text-xs font-medium text-accent mb-1 flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5" />
                   Deep Link <span className="font-normal">(optional)</span>
                 </label>
-                <input
-                  type="text"
-                  value={form.actionUrl}
-                  onChange={e => patch({ actionUrl: e.target.value })}
-                  placeholder="/event-detail?eventId=abc123"
-                  className="w-full px-3 py-2 border rounded-xl text-sm focus:ring-2 focus:ring-primary focus:border-transparent"
-                />
-                <p className="text-[11px] text-accent/60 mt-1">App navigates here when user taps the push</p>
+                <select
+                  value={deepLink}
+                  onChange={e => { setDeepLink(e.target.value); setDeepLinkId(''); }}
+                  className="w-full px-3 py-2 border rounded-xl text-sm focus:ring-2 focus:ring-primary focus:border-transparent bg-white"
+                >
+                  <option value="">— None (opens Notifications) —</option>
+                  {DEEP_LINK_GROUPS.map(g => (
+                    <optgroup key={g} label={g}>
+                      {DEEP_LINKS.filter(d => d.group === g).map(d => (
+                        <option key={deepLinkKey(d)} value={deepLinkKey(d)}>{d.label}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+
+                {selectedDeepLink?.param && (
+                  <div className="mt-2 space-y-2">
+                    {selectedDeepLink.fetchOptions && (
+                      <div>
+                        <select
+                          value={pickerItems.some(i => i.id === deepLinkId) ? deepLinkId : ''}
+                          onChange={e => setDeepLinkId(e.target.value)}
+                          disabled={pickerLoading || pickerItems.length === 0}
+                          className="w-full px-3 py-2 border rounded-xl text-sm focus:ring-2 focus:ring-primary focus:border-transparent bg-white disabled:bg-gray-50 disabled:text-accent"
+                        >
+                          <option value="">
+                            {pickerLoading
+                              ? 'Loading…'
+                              : pickerItems.length === 0
+                                ? 'No items found — paste an ID below'
+                                : `Choose ${selectedDeepLink.label.replace(' Detail', '')}…`}
+                          </option>
+                          {pickerItems.map(item => (
+                            <option key={item.id} value={item.id}>{item.label}</option>
+                          ))}
+                        </select>
+                        {pickerError && (
+                          <p className="text-[11px] text-red-500 mt-1">{pickerError} — paste the ID below instead.</p>
+                        )}
+                      </div>
+                    )}
+                    <input
+                      type="text"
+                      value={deepLinkId}
+                      onChange={e => setDeepLinkId(e.target.value)}
+                      placeholder={selectedDeepLink.idPlaceholder || 'ID'}
+                      className="w-full px-3 py-2 border rounded-xl text-sm focus:ring-2 focus:ring-primary focus:border-transparent"
+                    />
+                  </div>
+                )}
+
+                {selectedDeepLink?.param && !deepLinkId.trim() && (
+                  <p className="text-[11px] text-orange-500 mt-1 flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" /> Add an ID so the push opens the right item
+                  </p>
+                )}
+
+                <p className="text-[11px] text-accent/60 mt-1">
+                  {actionUrl ? (
+                    <>Opens <code className="bg-gray-100 px-1 py-0.5 rounded text-[10px] text-secondary">{actionUrl}</code> when tapped</>
+                  ) : (
+                    'App opens the Notifications screen when tapped — pick a destination to deep-link elsewhere.'
+                  )}
+                </p>
               </div>
             </div>
 

@@ -1,8 +1,12 @@
 import { MembershipPlan } from '../../models/membershipPlan.models.js';
 import { User } from '../../models/user.models.js';
 import { UserMembership } from '../../models/userMembership.models.js';
+import { MembershipSelectionLog } from '../../models/membershipSelectionLog.models.js';
+import { AdminPaymentLink } from '../../models/adminPaymentLink.models.js';
 import { CoursePlan } from '../../models/coursePlan.models.js';
-import { Course } from '../../models/course.models.js';
+import { Group, GroupMember, Post, Comment } from '../../models/community.models.js';
+import { getPlanCourses, resolvePlanCourseIds } from '../../services/planCourses.service.js';
+import { resolvePlanCoverage, validatePlanRelationships } from '../../services/membershipPlan.service.js';
 
 const normalizeSlug = (value) => {
   return String(value || '')
@@ -38,9 +42,10 @@ const normalizeStringList = (values = []) => {
 };
 
 const ALLOWED_PLAN_FIELDS = [
-  'title', 'slug', 'shortDescription', 'longDescription',
+  'title', 'slug', 'description',
   'status', 'displayOrder', 'validityDays', 'isLifetime',
-  'pricing', 'access', 'benefits', 'metadata'
+  'planKind', 'tierLevel',
+  'pricing', 'access', 'benefits', 'previewVideos', 'metadata'
 ];
 
 const sanitizePlanPayload = (body = {}) => {
@@ -70,12 +75,20 @@ const sanitizePlanPayload = (body = {}) => {
     payload.access.inheritedPlanIds = [...new Set(payload.access.inheritedPlanIds.filter(Boolean).map(String))];
   }
 
-  if (payload.shortDescription !== undefined) {
-    payload.shortDescription = String(payload.shortDescription || '').trim();
+  if (payload.planKind !== undefined) {
+    payload.planKind = payload.planKind === 'tiered' ? 'tiered' : 'standalone';
+  } else if (payload.access?.inheritedPlanIds?.length > 0) {
+    // Backward compatible: including plans implies a tiered plan.
+    payload.planKind = 'tiered';
   }
 
-  if (payload.longDescription !== undefined) {
-    payload.longDescription = String(payload.longDescription || '').trim();
+  if (payload.tierLevel !== undefined) {
+    const level = Number(payload.tierLevel);
+    payload.tierLevel = Number.isFinite(level) && level >= 0 ? Math.floor(level) : 0;
+  }
+
+  if (payload.description !== undefined) {
+    payload.description = String(payload.description || '').trim();
   }
 
   if (payload.benefits && Array.isArray(payload.benefits)) {
@@ -83,6 +96,15 @@ const sanitizePlanPayload = (body = {}) => {
       text: String((b && b.text) || '').trim(),
       included: b && b.included !== false
     })).filter(b => b.text.length > 0);
+  }
+
+  if (payload.previewVideos && Array.isArray(payload.previewVideos)) {
+    payload.previewVideos = payload.previewVideos.map((v) => ({
+      title: String((v && v.title) || '').trim(),
+      videoUrl: String((v && v.videoUrl) || '').trim(),
+      thumbnailUrl: v && v.thumbnailUrl ? String(v.thumbnailUrl).trim() : null,
+      duration: v && v.duration ? String(v.duration).trim() : '',
+    })).filter(v => v.videoUrl);
   }
 
   return payload;
@@ -149,6 +171,17 @@ export const createMembershipPlan = async (req, res) => {
       return res.status(409).json({ success: false, message: 'Plan slug already exists' });
     }
 
+    const relationship = await validatePlanRelationships({
+      planKind: payload.planKind,
+      inheritedPlanIds: payload.access?.inheritedPlanIds || [],
+      planId: null,
+      tierLevel: payload.tierLevel ?? 0,
+    });
+    if (!relationship.valid) {
+      return res.status(400).json({ success: false, message: relationship.message });
+    }
+    payload.access = { ...(payload.access || {}), inheritedPlanIds: relationship.inheritedPlanIds };
+
     const plan = await MembershipPlan.create(payload);
 
     return res.status(201).json({
@@ -177,12 +210,26 @@ export const listMembershipPlansAdmin = async (req, res) => {
       ];
     }
 
-    const plans = await MembershipPlan.find(query).sort({ displayOrder: 1, createdAt: -1 });
+    const plans = await MembershipPlan.find(query)
+      .sort({ displayOrder: 1, createdAt: -1 })
+      .lean();
+
+    const plansWithCounts = await Promise.all(
+      plans.map(async (plan) => {
+        try {
+          const courseIds = await resolvePlanCourseIds(plan);
+          return { ...plan, courseCount: courseIds.length };
+        } catch (countError) {
+          console.error(`Failed to count courses for plan ${plan.slug}:`, countError.message);
+          return { ...plan, courseCount: 0 };
+        }
+      })
+    );
 
     return res.status(200).json({
       success: true,
-      data: plans,
-      total: plans.length,
+      data: plansWithCounts,
+      total: plansWithCounts.length,
     });
   } catch (error) {
     console.error('Error listing membership plans:', error);
@@ -248,6 +295,31 @@ export const updateMembershipPlan = async (req, res) => {
       return res.status(400).json({ success: false, message: validationError });
     }
 
+    // Relationship (inheritance) validation. Only rewrite the includes list when
+    // the caller explicitly provided it or changed the plan kind, so unrelated
+    // updates don't silently clear existing inheritance.
+    const inheritedProvided = Object.prototype.hasOwnProperty.call(payload.access || {}, 'inheritedPlanIds');
+    const planKindProvided = payload.planKind !== undefined;
+
+    const effectivePlanKind = payload.planKind ?? existingPlan.planKind ?? 'standalone';
+    const effectiveInherited = inheritedProvided
+      ? (payload.access?.inheritedPlanIds || [])
+      : (existingPlan.access?.inheritedPlanIds || []).map(String);
+    const effectiveTierLevel = payload.tierLevel ?? existingPlan.tierLevel ?? 0;
+
+    const relationship = await validatePlanRelationships({
+      planKind: effectivePlanKind,
+      inheritedPlanIds: effectiveInherited,
+      planId: id,
+      tierLevel: effectiveTierLevel,
+    });
+    if (!relationship.valid) {
+      return res.status(400).json({ success: false, message: relationship.message });
+    }
+    if (inheritedProvided || planKindProvided) {
+      mergedPayload.access = { ...(mergedPayload.access || {}), inheritedPlanIds: relationship.inheritedPlanIds };
+    }
+
     // Save the validated candidate (not raw mergedPayload) using .set() for proper Mongoose validation
     existingPlan.set(mergedPayload);
     await existingPlan.save();
@@ -293,6 +365,51 @@ export const updateMembershipPlanStatus = async (req, res) => {
   }
 };
 
+/**
+ * Delete the community groups that belong to a plan (plan-level parent and its
+ * category subgroups) along with their members, posts and comments.
+ * The General (public) group is never removed.
+ */
+const deletePlanCommunityGroups = async (planSlug) => {
+  const slug = normalizeSlug(planSlug);
+  if (!slug || slug === 'general') {
+    return { groups: 0, members: 0, posts: 0, comments: 0 };
+  }
+
+  const planGroups = await Group.find({
+    $or: [
+      { groupType: 'plan', planSlug: slug },
+      { groupType: 'category', planSlug: slug },
+    ],
+  })
+    .select('_id')
+    .lean();
+
+  const groupIds = planGroups.map((group) => group._id);
+  if (groupIds.length === 0) {
+    return { groups: 0, members: 0, posts: 0, comments: 0 };
+  }
+
+  const posts = await Post.find({ groupId: { $in: groupIds } }).select('_id').lean();
+  const postIds = posts.map((post) => post._id);
+
+  const [groupResult, memberResult, postResult, commentResult] = await Promise.all([
+    Group.deleteMany({ _id: { $in: groupIds } }),
+    GroupMember.deleteMany({ groupId: { $in: groupIds } }),
+    Post.deleteMany({ groupId: { $in: groupIds } }),
+    postIds.length > 0
+      ? Comment.deleteMany({ postId: { $in: postIds } })
+      : Promise.resolve({ deletedCount: 0 }),
+  ]);
+
+  return {
+    groups: groupResult.deletedCount || 0,
+    members: memberResult.deletedCount || 0,
+    posts: postResult.deletedCount || 0,
+    comments: commentResult.deletedCount || 0,
+  };
+};
+
 export const deleteMembershipPlan = async (req, res) => {
   try {
     const { id } = req.params;
@@ -303,30 +420,69 @@ export const deleteMembershipPlan = async (req, res) => {
     }
 
     const slug = normalizeSlug(plan.slug);
+    const force = toBoolean(req.body?.force ?? req.query?.force, false);
 
-    // Prevent deleting plans currently assigned to users.
-    const assignedUsers = await User.countDocuments({ subscriptionPlan: slug });
-    if (assignedUsers > 0) {
-      return res.status(400).json({
+    // Gather everything related to this plan so we can warn before the
+    // destructive cascade. User accounts themselves are never deleted.
+    const [associatedCourseIds, membershipCount, assignedUserCount, groupCount] = await Promise.all([
+      resolvePlanCourseIds(plan),
+      UserMembership.countDocuments({ planId: plan._id }),
+      User.countDocuments({ subscriptionPlan: slug }),
+      Group.countDocuments({
+        $or: [
+          { groupType: 'plan', planSlug: slug },
+          { groupType: 'category', planSlug: slug },
+        ],
+      }),
+    ]);
+
+    const hasRelatedRecords =
+      associatedCourseIds.length > 0 || membershipCount > 0 || assignedUserCount > 0 || groupCount > 0;
+
+    // Deleting the plan cascades to every related record, so require an explicit
+    // confirmation (force) when anything is still attached.
+    if (hasRelatedRecords && !force) {
+      return res.status(409).json({
         success: false,
-        message: `Cannot delete "${plan.title}" because ${assignedUsers} user(s) are currently assigned to it. Archive it instead.`,
+        requiresConfirmation: true,
+        code: 'PLAN_HAS_RELATED_RECORDS',
+        impact: {
+          courses: associatedCourseIds.length,
+          memberships: membershipCount,
+          assignedUsers: assignedUserCount,
+          communityGroups: groupCount,
+        },
+        message:
+          `Deleting "${plan.title}" will permanently remove ${associatedCourseIds.length} course mapping(s), ` +
+          `${membershipCount} membership record(s), ${assignedUserCount} user subscription assignment(s) ` +
+          `(users are kept and reset to the free plan) and ${groupCount} community group(s).`,
       });
     }
 
-    // Prevent deleting plans with active membership grants.
-    const activeMemberships = await UserMembership.countDocuments({
-      planId: plan._id,
-      status: 'active',
-      endDate: { $gte: new Date() },
-    });
-    if (activeMemberships > 0) {
-      return res.status(400).json({
-        success: false,
-        message: `Cannot delete "${plan.title}" because it has ${activeMemberships} active membership record(s).`,
-      });
+    // 1. Delete memberships and their course-selection logs.
+    const memberships = await UserMembership.find({ planId: plan._id }).select('_id').lean();
+    const membershipIds = memberships.map((membership) => membership._id);
+    if (membershipIds.length > 0) {
+      await MembershipSelectionLog.deleteMany({ membershipId: { $in: membershipIds } });
     }
+    await UserMembership.deleteMany({ planId: plan._id });
 
-    // Remove this plan from inheritance chains and course-plan mappings.
+    // 2. Keep user accounts, but drop references to the deleted plan.
+    if (assignedUserCount > 0) {
+      await User.updateMany(
+        { subscriptionPlan: slug },
+        { $set: { subscriptionPlan: 'free', subscriptionStatus: 'inactive' } }
+      );
+    }
+    await User.updateMany(
+      { 'pendingMembershipPaymentLink.plan': slug },
+      { $unset: { pendingMembershipPaymentLink: '' } }
+    );
+
+    // 3. Delete admin payment links created for this plan.
+    await AdminPaymentLink.deleteMany({ planSlug: slug });
+
+    // 4. Remove this plan from inheritance chains and course-plan mappings.
     await Promise.all([
       MembershipPlan.updateMany(
         { 'access.inheritedPlanIds': plan._id },
@@ -335,11 +491,19 @@ export const deleteMembershipPlan = async (req, res) => {
       CoursePlan.deleteMany({ planId: plan._id }),
     ]);
 
+    // 5. Delete the plan's community groups (plan + category subgroups) and content.
+    const communityCleanup = await deletePlanCommunityGroups(slug);
+
     await MembershipPlan.findByIdAndDelete(plan._id);
 
     return res.status(200).json({
       success: true,
-      message: 'Membership plan deleted successfully',
+      message: 'Membership plan and all related records deleted. User accounts were preserved.',
+      data: {
+        communityGroupsDeleted: communityCleanup.groups,
+        membershipsDeleted: membershipIds.length,
+        usersReset: assignedUserCount,
+      },
     });
   } catch (error) {
     console.error('Error deleting membership plan:', error);
@@ -350,16 +514,82 @@ export const deleteMembershipPlan = async (req, res) => {
 export const listMembershipPlansPublic = async (req, res) => {
   try {
     const plans = await MembershipPlan.find({ status: 'published' })
-      .sort({ displayOrder: 1, createdAt: -1 })
+      .sort({ tierLevel: 1, displayOrder: 1, createdAt: -1 })
       .lean();
+
+    const plansWithCounts = await Promise.all(
+      plans.map(async (plan) => {
+        try {
+          const courseIds = await resolvePlanCourseIds(plan);
+          return { ...plan, courseCount: courseIds.length };
+        } catch (countError) {
+          console.error(`Failed to count courses for plan ${plan.slug}:`, countError.message);
+          return { ...plan, courseCount: 0 };
+        }
+      })
+    );
 
     return res.status(200).json({
       success: true,
-      data: plans,
-      total: plans.length,
+      data: plansWithCounts,
+      total: plansWithCounts.length,
     });
   } catch (error) {
     console.error('Error fetching public membership plans:', error);
+    return res.status(500).json({ success: false, message: 'Failed to fetch plans', error: error.message });
+  }
+};
+
+/**
+ * List published plans annotated with per-user coverage (owned / included / upgrade).
+ * GET /api/membership-plans/eligible
+ */
+export const listMembershipPlansEligible = async (req, res) => {
+  try {
+    const userId = req.user._id;
+
+    const plans = await MembershipPlan.find({ status: 'published' })
+      .sort({ tierLevel: 1, displayOrder: 1, createdAt: -1 })
+      .lean();
+
+    const coverage = await resolvePlanCoverage(userId, plans);
+    const coverageBySlug = new Map(coverage.map((entry) => [entry.slug, entry]));
+
+    const plansWithCounts = await Promise.all(
+      plans.map(async (plan) => {
+        const slug = String(plan.slug || '').trim().toLowerCase();
+        const flags = coverageBySlug.get(slug) || {
+          isOwned: false,
+          isCovered: false,
+          isUpgrade: false,
+          coveredBy: [],
+        };
+
+        let courseCount = 0;
+        try {
+          const courseIds = await resolvePlanCourseIds(plan);
+          courseCount = courseIds.length;
+        } catch (countError) {
+          console.error(`Failed to count courses for plan ${plan.slug}:`, countError.message);
+        }
+
+        return {
+          ...plan,
+          planKind: plan.planKind || 'standalone',
+          tierLevel: Number(plan.tierLevel || 0),
+          courseCount,
+          ...flags,
+        };
+      })
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: plansWithCounts,
+      total: plansWithCounts.length,
+    });
+  } catch (error) {
+    console.error('Error fetching eligible membership plans:', error);
     return res.status(500).json({ success: false, message: 'Failed to fetch plans', error: error.message });
   }
 };
@@ -377,71 +607,17 @@ export const getPlanEligibleCourses = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Plan not found' });
     }
 
-    if (!plan.access?.courseSelection?.enabled) {
-      return res.status(200).json({
-        success: true,
-        courses: [],
-        maxSelectableCourses: 0,
-        message: 'Course selection not enabled for this plan',
-      });
-    }
-
-    const selectionConfig = plan.access.courseSelection;
-    const mode = selectionConfig.eligibleCoursesMode || 'all_published';
-    const eligibleCategories = (selectionConfig.eligibleCategories || []).map((c) => normalizeSlug(c));
-    const eligibleCourseIds = (selectionConfig.eligibleCourseIds || []).map((id) => String(id));
-
-    let courseQuery = { status: 'published' };
-
-    if (mode === 'specific') {
-      if (eligibleCourseIds.length > 0) {
-        courseQuery._id = { $in: eligibleCourseIds };
-      } else {
-        return res.status(200).json({ success: true, courses: [], maxSelectableCourses: selectionConfig.maxSelectableCourses || 0 });
-      }
-    } else if (mode === 'categories') {
-      if (eligibleCategories.length > 0) {
-        courseQuery.category = { $in: eligibleCategories };
-      } else {
-        return res.status(200).json({ success: true, courses: [], maxSelectableCourses: selectionConfig.maxSelectableCourses || 0 });
-      }
-    } else {
-      const planCourseIds = new Set(eligibleCourseIds);
-      const junctionMappings = await CoursePlan.find({ planId: plan._id }).lean();
-      junctionMappings.forEach((m) => planCourseIds.add(String(m.courseId)));
-
-      const legacyCourses = await Course.find({ includedInPlans: slug, status: 'published' }).select('_id').lean();
-      legacyCourses.forEach((c) => planCourseIds.add(String(c._id)));
-
-      if (plan.access?.includedCourseIds?.length) {
-        plan.access.includedCourseIds.forEach((id) => planCourseIds.add(String(id)));
-      }
-
-      if (plan.access?.includedCategories?.length) {
-        const catCourses = await Course.find({
-          status: 'published',
-          category: { $in: plan.access.includedCategories.map((c) => normalizeSlug(c)) },
-        }).select('_id').lean();
-        catCourses.forEach((c) => planCourseIds.add(String(c._id)));
-      }
-
-      const resolvedIds = Array.from(planCourseIds).filter(Boolean);
-      if (resolvedIds.length > 0) {
-        courseQuery._id = { $in: resolvedIds };
-      } else {
-        return res.status(200).json({ success: true, courses: [], maxSelectableCourses: selectionConfig.maxSelectableCourses || 0 });
-      }
-    }
-
-    const courses = await Course.find(courseQuery)
-      .select('title description shortDescription thumbnailUrl bannerUrl icon color duration category tags totalVideos totalPdfs status')
-      .sort({ title: 1 })
-      .lean();
+    const selectionEnabled = !!plan.access?.courseSelection?.enabled;
+    const courses = await getPlanCourses(plan);
 
     return res.status(200).json({
       success: true,
       courses,
-      maxSelectableCourses: selectionConfig.maxSelectableCourses || 3,
+      selectionEnabled,
+      maxSelectableCourses: selectionEnabled
+        ? (plan.access?.courseSelection?.maxSelectableCourses || 3)
+        : 0,
+      total: courses.length,
       planTitle: plan.title,
     });
   } catch (error) {

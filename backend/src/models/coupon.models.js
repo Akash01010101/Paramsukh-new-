@@ -34,12 +34,30 @@ const couponSchema = new mongoose.Schema({
     type: Number,
     default: 0
   },
-  // Applicable to
+  // Applicable purchase surfaces
+  purchaseTypes: {
+    type: [String],
+    default: ['shop'],
+    index: true
+  },
+  // Applicable to shop items
   applicableOn: {
     type: String,
     enum: ['all', 'category', 'product', 'shop'],
     default: 'all'
   },
+  membershipPlanIds: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'MembershipPlan'
+  }],
+  eventIds: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Event'
+  }],
+  counselingServiceIds: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'CounselingService'
+  }],
   categories: [{
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Category'
@@ -72,9 +90,15 @@ const couponSchema = new mongoose.Schema({
   }], // If empty, applicable to all
   userRestriction: {
     type: String,
-    enum: ['all', 'specific', 'new', 'premium'],
+    enum: ['all', 'specific'],
     default: 'all'
   },
+  // Users who have already received the "coupon assigned" push, so a coupon is
+  // never announced twice to the same user.
+  notifiedUsers: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  }],
   // Validity
   startDate: {
     type: Date,
@@ -142,7 +166,7 @@ couponSchema.methods.canUserUse = async function(userId, orderValue) {
       return { valid: false, message: 'Coupon not applicable for your account' };
     }
   }
-  
+
   // Check per-user usage limit
   const CouponUsage = mongoose.model('CouponUsage');
   const userUsageCount = await CouponUsage.countDocuments({

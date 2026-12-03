@@ -5,7 +5,7 @@ import { X, Upload, Loader2, Link as LinkIcon, Image as ImageIcon } from 'lucide
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
 import Image from 'next/image';
-import MembershipAccessSelector from './MembershipAccessSelector';
+import MembershipAccessSelector from '@/components/MembershipAccessSelector';
 
 interface Blog {
     _id?: string;
@@ -46,7 +46,9 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
                 imageUrl: blog.imageUrl || '',
                 author: blog.author || 'Admin',
                 accessType: blog.accessType === 'membership' ? 'membership' : 'free',
-                requiredMemberships: (blog.requiredMemberships || []).map((m: any) => typeof m === 'string' ? m : m?._id).filter(Boolean),
+                requiredMemberships: Array.isArray(blog.requiredMemberships)
+                    ? blog.requiredMemberships.map((m: any) => (typeof m === 'string' ? m : m?._id)).filter(Boolean)
+                    : [],
             });
             setImageUploadType('url');
         } else {
@@ -236,6 +238,7 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
                                             )}
                                         </div>
                                     )}
+                                    <p className="text-xs text-gray-400 mt-1.5">Recommended: 1200 × 630 px (16:9 ratio works best)</p>
                                 </div>
 
                                 {/* Preview */}
@@ -273,8 +276,16 @@ export default function BlogModal({ isOpen, onClose, blog, onSuccess }: BlogModa
                         <MembershipAccessSelector
                             accessType={formData.accessType || 'free'}
                             requiredMemberships={formData.requiredMemberships || []}
-                            onAccessTypeChange={(val) => setFormData({ ...formData, accessType: val === 'membership' ? 'membership' : 'free', requiredMemberships: val === 'membership' ? formData.requiredMemberships : [] })}
-                            onMembershipsChange={(ids) => setFormData({ ...formData, requiredMemberships: ids })}
+                            onAccessTypeChange={(val) =>
+                                setFormData({
+                                    ...formData,
+                                    accessType: val === 'membership' ? 'membership' : 'free',
+                                    requiredMemberships: val === 'membership' ? (formData.requiredMemberships || []) : [],
+                                })
+                            }
+                            onMembershipsChange={(ids) =>
+                                setFormData({ ...formData, requiredMemberships: ids })
+                            }
                         />
                     </div>
 

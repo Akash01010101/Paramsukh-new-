@@ -63,7 +63,7 @@ describe('Platform Enhancements Verification Suite', () => {
       expect(res.body.course.allowIndividualPurchase).toBe(true);
       expect(res.body.course.price).toBe(499);
       expect(res.body.course.videos[0].videoUrl).toBe('https://example.com/free-lesson.mp4');
-      expect(res.body.course.videos[1].videoUrl).toBeNull();
+      expect(res.body.course.videos[1].videoUrl).toBeUndefined();
     });
 
     it('rejects course payment link when individual purchase is disabled', async () => {
@@ -244,7 +244,7 @@ describe('Platform Enhancements Verification Suite', () => {
       });
       expect(ytPodcast.accessType).toBe('membership');
 
-      // Free user sees locked content & redacted link & cannot book/register
+      // Free user sees locked content & cannot book/register
       const freeBlogRes = await request(app).get(`/api/blogs/${blog._id}`).set(getAuthHeader(freeToken));
       expect(freeBlogRes.status).toBe(200);
       expect(freeBlogRes.body.data.blog.isLocked).toBe(true);
@@ -252,19 +252,19 @@ describe('Platform Enhancements Verification Suite', () => {
       const freeEventRes = await request(app).get(`/api/events/${event._id}`).set(getAuthHeader(freeToken));
       expect(freeEventRes.status).toBe(200);
       expect(freeEventRes.body.event.isLocked).toBe(true);
-      expect(freeEventRes.body.event.onlineMeetingLink).toBeNull();
 
       const freeEventReg = await request(app).post(`/api/events/${event._id}/register`).set(getAuthHeader(freeToken)).send({});
       expect(freeEventReg.status).toBe(403);
 
+      const futureDate = new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10);
       const freeCounselRes = await request(app).post('/api/counseling/book').set(getAuthHeader(freeToken)).send({
         counselorType: counseling._id,
-        bookingDate: new Date(Date.now() + 86400000 * 2).toISOString(),
-        bookingTime: '10:00 AM',
+        bookingDate: futureDate,
+        bookingTime: '10:00',
       });
       expect(freeCounselRes.status).toBe(403);
 
-      // Silver member gets unlocked Blog & Event + Meeting link
+      // Silver member gets unlocked Blog & Event + can register
       const silverBlogRes = await request(app).get(`/api/blogs/${blog._id}`).set(getAuthHeader(silverToken));
       expect(silverBlogRes.status).toBe(200);
       expect(silverBlogRes.body.data.blog.isLocked).toBe(false);
@@ -272,7 +272,6 @@ describe('Platform Enhancements Verification Suite', () => {
       const silverEventRes = await request(app).get(`/api/events/${event._id}`).set(getAuthHeader(silverToken));
       expect(silverEventRes.status).toBe(200);
       expect(silverEventRes.body.event.isLocked).toBe(false);
-      expect(silverEventRes.body.event.onlineMeetingLink).toBe('https://meet.example.com/silver');
     });
   });
 

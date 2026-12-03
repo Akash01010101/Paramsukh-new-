@@ -62,7 +62,7 @@ router.put('/referral/rules/:id', restrictOperation('referrals', 'edit'), update
 router.delete('/referral/rules/:id', restrictOperation('referrals', 'delete'), deleteEarningRule);
 router.get('/referral/stats', restrictOperation('referrals', 'view'), getReferralStats);
 
-// User AI Chat History & Memory logs (all admin roles can view)
+// User AI Chat History & Memory logs
 router.get('/chat/users/:userId/conversations', restrictOperation('users', 'view'), getUserConversations);
 router.get('/chat/conversations/:conversationId/messages', restrictOperation('users', 'view'), getConversationMessages);
 router.get('/chat/users/:userId/memory', restrictOperation('users', 'view'), getUserMemory);

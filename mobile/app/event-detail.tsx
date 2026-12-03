@@ -1,12 +1,15 @@
 import React, { useEffect, useMemo, useState, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, Image, ActivityIndicator, Alert, Linking, TextInput, Animated, Platform } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, Image, ActivityIndicator, Alert, Linking, TextInput, Animated, Platform, AppState } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { openPaymentLink, savePendingPaymentLink, clearPendingPaymentLinks } from '../utils/paymentBrowser';
+import { openPaymentLink, savePendingPaymentLink, clearPendingPaymentLinks, verifyPendingPaymentsOnResume } from '../utils/paymentBrowser';
+import { isRazorpayNativeAvailable, payWithRazorpayNative, buildPrefill } from '../utils/razorpayNative';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useEventStore } from '../store/eventStore';
 import { useAuthStore } from '../store/authStore';
 import { useTheme } from '../hooks/useTheme';
+import { formatTime12h } from '../utils/dateTime';
+import { API_URL } from '../config/api';
 
 export default function EventDetailScreen() {
   const { colors } = useTheme();
@@ -22,9 +25,12 @@ export default function EventDetailScreen() {
     fetchEventDetails,
     checkRegistrationStatus,
     registerForEvent,
+    createEventOrder,
     createEventPaymentLink,
+    confirmEventPayment,
     confirmEventPaymentByLink,
     cancelEventRegistration,
+    fetchMeetingLink,
     isLoading,
     isCheckingRegistration
   } = useEventStore();
@@ -39,7 +45,8 @@ export default function EventDetailScreen() {
   const [form, setForm] = useState({
     name: '',
     email: '',
-    phone: ''
+    phone: '',
+    couponCode: ''
   });
 
   useEffect(() => {
@@ -56,6 +63,32 @@ export default function EventDetailScreen() {
       isMountedRef.current = false;
     };
   }, [eventId, checkRegistrationStatus, fetchEventDetails]);
+
+  // Verify a payment-link checkout that completed while the app was backgrounded.
+  useEffect(() => {
+    if (!eventId) return;
+    const subscription = AppState.addEventListener('change', async (nextState) => {
+      if (nextState !== 'active') return;
+      try {
+        const { processed } = await verifyPendingPaymentsOnResume(async (pending) => {
+          if (pending.type !== 'event' || pending.id !== eventId || !pending.paymentLinkId) {
+            return { processed: false };
+          }
+          const result = await confirmEventPaymentByLink(eventId, pending.paymentLinkId);
+          return { processed: !!result.success };
+        });
+        if (processed.length > 0) {
+          await checkRegistrationStatus(eventId);
+          if (isMountedRef.current) {
+            Alert.alert('Payment Confirmed', 'Your registration is confirmed.');
+          }
+        }
+      } catch {
+        // Keep the pending link for the next resume.
+      }
+    });
+    return () => subscription.remove();
+  }, [eventId, confirmEventPaymentByLink, checkRegistrationStatus]);
 
   useEffect(() => {
     if (!isMountedRef.current) return;
@@ -78,11 +111,12 @@ export default function EventDetailScreen() {
   useEffect(() => {
     if (!isMountedRef.current) return;
     if (user) {
-      setForm({
+      setForm((prev) => ({
+        ...prev,
         name: user.displayName || '',
         email: user.email || '',
         phone: user.phone || ''
-      });
+      }));
     }
   }, [user]);
 
@@ -93,8 +127,48 @@ export default function EventDetailScreen() {
   const isFull = currentEventMeta?.isFull ?? (event?.maxAttendees != null ? event.currentAttendees >= event.maxAttendees : false);
   const spotsLeft = currentEventMeta?.spotsLeft ?? (event?.maxAttendees != null ? event.maxAttendees - event.currentAttendees : null);
   const registrationClosed = event?.registrationDeadline ? new Date(event.registrationDeadline) < new Date() : false;
-  const canRegister = currentEventMeta?.canRegister ?? (!isFull && !registrationClosed && event?.status !== 'cancelled' && event?.status !== 'past');
+  const eventStarted = event?.startTime ? new Date(event.startTime).getTime() <= Date.now() : false;
+  const canRegister = currentEventMeta?.canRegister
+    ?? (!isFull && !registrationClosed && !eventStarted && event?.status !== 'cancelled' && event?.status !== 'past');
   const isRegistered = !!event?.isRegistered;
+  const isPaymentPending = isRegistered && event?.paymentStatus === 'pending';
+  const isOpenEvent = event?.registrationRequired === false;
+  const canJoinOnline = isRegistered && (!event?.isPaid || event?.paymentStatus === 'completed');
+
+  const currencySymbol = (currency?: string) => (currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '₹');
+
+  const addressText = useMemo(() => {
+    if (!event?.address) return '';
+    return [event.address.street, event.address.city, event.address.state, event.address.zipCode, event.address.country]
+      .filter(Boolean)
+      .join(', ');
+  }, [event?.address]);
+
+  const directionsQuery = addressText || event?.location || '';
+
+  const openDirections = () => {
+    if (!directionsQuery) return;
+    const url = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(directionsQuery)}`;
+    Linking.openURL(url).catch(() => {});
+  };
+
+  const addToCalendar = () => {
+    if (!event?._id) return;
+    Linking.openURL(`${API_URL}/events/${event._id}/calendar.ics`).catch(() => {
+      Alert.alert('Calendar', 'Could not open the calendar file. Please try again.');
+    });
+  };
+
+  const openMeetingLink = async () => {
+    const result = await fetchMeetingLink(eventId);
+    if (result.success && result.url) {
+      Linking.openURL(result.url).catch(() => {
+        Alert.alert('Meeting', 'Could not open the meeting link.');
+      });
+      return;
+    }
+    Alert.alert('Meeting link', result.message || 'The meeting link is not available yet.');
+  };
 
   const formattedDate = useMemo(() => {
     if (!event?.eventDate) return '';
@@ -154,7 +228,7 @@ export default function EventDetailScreen() {
       if (result.paymentRequired) {
         Alert.alert(
           'Registration Created',
-          `Please complete payment of Rs. ${result.paymentAmount ?? priceValue}.`
+          `Please complete payment of ${currencySymbol(event?.currency)}${result.paymentAmount ?? priceValue}.`
         );
       } else {
         Alert.alert('Registered Successfully', 'You are now registered for this event.');
@@ -170,10 +244,87 @@ export default function EventDetailScreen() {
     processingRef.current = true;
     setProcessing(true);
     try {
+      // Preferred: native Razorpay SDK checkout (no WebView/browser)
+      if (isRazorpayNativeAvailable()) {
+        const orderResult = await createEventOrder(eventId, {
+          name: form.name.trim(),
+          email: form.email.trim(),
+          phone: form.phone.trim(),
+          couponCode: form.couponCode.trim().toUpperCase() || undefined
+        });
+        const rzpOrder = orderResult.data?.razorpay;
+        if (__DEV__) {
+          // eslint-disable-next-line no-console
+          console.warn('[event-detail] event order result', {
+            success: orderResult.success,
+            message: orderResult.message,
+            hasRazorpay: !!rzpOrder,
+            orderId: rzpOrder?.orderId,
+            keyId: (rzpOrder as any)?.keyId,
+          });
+        }
+        if (orderResult.success && rzpOrder?.orderId && (rzpOrder as any)?.keyId) {
+          const payResult = await payWithRazorpayNative(
+            {
+              keyId: (rzpOrder as any).keyId,
+              orderId: rzpOrder.orderId,
+              amount: rzpOrder.amount,
+              currency: rzpOrder.currency || 'INR',
+            },
+            {
+              description: event?.title ? `Event: ${event.title}` : 'Event registration',
+              prefill: {
+                name: form.name.trim() || buildPrefill(user)?.name,
+                email: form.email.trim() || buildPrefill(user)?.email,
+                contact: form.phone.trim() || buildPrefill(user)?.contact,
+              },
+              notes: { type: 'event', eventId },
+            }
+          );
+
+          if (__DEV__) {
+            // eslint-disable-next-line no-console
+            console.warn('[event-detail] native pay result', payResult);
+          }
+
+          if (payResult.status === 'success') {
+            const verify = await confirmEventPayment(eventId, {
+              razorpay_payment_id: payResult.paymentId,
+              razorpay_order_id: payResult.orderId,
+              razorpay_signature: payResult.signature,
+            });
+            setShowRegisterForm(false);
+            if (verify.success) {
+              Alert.alert(
+                'Registration Confirmed',
+                'You are registered for this event. You can find your ticket in the events list.',
+                [{ text: 'Great!' }]
+              );
+            } else {
+              Alert.alert('Payment Verification', verify.message || 'Payment received but verification failed. Please contact support.');
+            }
+            return;
+          }
+          if (payResult.status === 'cancelled') {
+            Alert.alert('Payment Cancelled', 'Your registration is saved as pending. You can retry payment from the event page.');
+            return;
+          }
+          // Native checkout errored — fall through to the browser-based payment-link flow below
+        }
+      }
+
+      if (__DEV__) {
+        // eslint-disable-next-line no-console
+        console.warn('[event-detail] falling back to browser payment link', {
+          nativeAvailable: isRazorpayNativeAvailable(),
+        });
+      }
+
       const linkResult = await createEventPaymentLink(eventId, {
         name: form.name.trim(),
         email: form.email.trim(),
-        phone: form.phone.trim()
+        phone: form.phone.trim(),
+        couponCode: form.couponCode.trim().toUpperCase() || undefined
       });
       if (!linkResult.success || !linkResult.url || !linkResult.paymentLinkId) {
         Alert.alert('Error', linkResult.message || 'Could not create payment.');
@@ -204,6 +355,12 @@ export default function EventDetailScreen() {
           'You are registered for this event. You can find your ticket in the events list.',
           [{ text: 'Great!' }]
         );
+      } else {
+        await checkRegistrationStatus(eventId);
+        Alert.alert(
+          'Payment not confirmed yet',
+          'If you completed the payment, it will be verified automatically when you return to the app.'
+        );
       }
     } catch (err: any) {
       Alert.alert('Payment failed', err?.message || 'Could not complete payment. Please try again.');
@@ -215,9 +372,19 @@ export default function EventDetailScreen() {
 
   const handleCancel = async () => {
     if (!eventId) return;
+    if (event?.hasAttended || event?.registrationStatus === 'attended') {
+      Alert.alert('Cannot cancel', 'Attended registrations cannot be cancelled.');
+      return;
+    }
+    if (eventStarted) {
+      Alert.alert('Cannot cancel', 'Cancellation closes when the event starts.');
+      return;
+    }
     Alert.alert(
       'Cancel Registration',
-      'Are you sure you want to cancel your registration?',
+      event?.isPaid && event?.paymentStatus === 'completed'
+        ? 'Your registration will be cancelled and the full amount will be refunded.'
+        : 'Are you sure you want to cancel your registration?',
       [
         { text: 'Keep it', style: 'cancel' },
         {
@@ -225,12 +392,20 @@ export default function EventDetailScreen() {
           style: 'destructive',
           onPress: async () => {
             setProcessing(true);
-            const ok = await cancelEventRegistration(eventId);
+            const result = await cancelEventRegistration(eventId);
             setProcessing(false);
-            if (ok) {
-              Alert.alert('Cancelled', 'Your registration has been successfully cancelled.');
+            if (result.success) {
+              await checkRegistrationStatus(eventId);
+              Alert.alert(
+                'Cancelled',
+                result.refundStatus === 'processed'
+                  ? 'Your registration was cancelled and the refund has been processed.'
+                  : result.refundStatus === 'failed'
+                    ? 'Your registration was cancelled, but the refund could not be processed automatically. Support will follow up.'
+                    : (result.message || 'Your registration has been cancelled.')
+              );
             } else {
-              Alert.alert('Failed', 'Unable to cancel registration. Please try again.');
+              Alert.alert('Failed', result.message || 'Unable to cancel registration. Please try again.');
             }
           }
         }
@@ -240,14 +415,14 @@ export default function EventDetailScreen() {
 
   if (isLoading || !event) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.surface, justifyContent: 'center', alignItems: 'center' }}>
+      <View style={{ flex: 1, backgroundColor: colors.background, justifyContent: 'center', alignItems: 'center' }}>
         <ActivityIndicator size="large" color={eventColor} />
       </View>
     );
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.surface }}>
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView 
         showsVerticalScrollIndicator={false}
         contentContainerStyle={{ paddingBottom: 100 }}
@@ -301,7 +476,7 @@ export default function EventDetailScreen() {
                 </View>
                 <View style={{ width: 8 }} />
                 <View style={{ paddingHorizontal: 12, paddingVertical: 4, borderRadius: 20, backgroundColor: colors.surfaceSecondary }}>
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#4B5563', textTransform: 'uppercase' }}>
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: colors.textSecondary, textTransform: 'uppercase' }}>
                     {event.status === 'cancelled' 
                       ? 'Cancelled' 
                       : (event.startTime && new Date() > new Date(event.startTime) ? 'Past' : 'Upcoming')}
@@ -330,7 +505,7 @@ export default function EventDetailScreen() {
               <Ionicons name="time" size={20} color={eventColor} />
               <Text style={{ fontSize: 12, color: colors.textSecondary, marginTop: 8, fontWeight: '600' }}>TIME</Text>
               <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 2 }}>
-                {event.eventTime}
+                {formatTime12h(event.eventTime)}
               </Text>
             </View>
           </View>
@@ -352,10 +527,60 @@ export default function EventDetailScreen() {
             </View>
           </View>
 
+          {event.status !== 'cancelled' && event.startTime && new Date(event.startTime) > new Date() ? (
+            <TouchableOpacity
+              onPress={addToCalendar}
+              style={{
+                marginTop: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                backgroundColor: eventColor + '12',
+                borderRadius: 16,
+                paddingVertical: 14,
+                borderWidth: 1,
+                borderColor: eventColor + '30'
+              }}
+            >
+              <Ionicons name="calendar-outline" size={18} color={eventColor} />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: eventColor, marginLeft: 8 }}>
+                Add to Calendar
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {isRegistered ? (
+            <Text style={{ fontSize: 12, color: colors.textSecondary, textAlign: 'center', marginTop: 8 }}>
+              We&apos;ll remind you 24 hours and 1 hour before the event starts.
+            </Text>
+          ) : null}
+
+          {/* Venue & Directions (in-person only) */}
+          {event.locationType === 'physical' && (
+            <View style={{ marginTop: 12, backgroundColor: colors.background, borderRadius: 20, padding: 16, borderWidth: 1, borderColor: colors.surfaceSecondary }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="location" size={18} color={eventColor} />
+                <Text style={{ fontSize: 12, color: colors.textSecondary, fontWeight: '600' }}>VENUE</Text>
+              </View>
+              <Text style={{ fontSize: 15, fontWeight: '700', color: colors.text, marginTop: 6 }}>
+                {event.location}
+              </Text>
+              {addressText ? (
+                <Text style={{ fontSize: 14, color: colors.textSecondary, marginTop: 2 }}>{addressText}</Text>
+              ) : null}
+              {directionsQuery ? (
+                <TouchableOpacity onPress={openDirections} style={{ flexDirection: 'row', alignItems: 'center', marginTop: 12 }}>
+                  <Ionicons name="navigate" size={16} color={eventColor} />
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: eventColor, marginLeft: 6 }}>Get Directions</Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          )}
+
           {/* Description Section */}
           <View style={{ marginTop: 32 }}>
             <Text style={{ fontSize: 18, fontWeight: '800', color: colors.text, marginBottom: 12 }}>About the Event</Text>
-            <Text style={{ fontSize: 16, color: '#4B5563', lineHeight: 24 }}>
+            <Text style={{ fontSize: 16, color: colors.text, lineHeight: 24 }}>
               {event.description || event.shortDescription || 'No detailed description available for this event.'}
             </Text>
           </View>
@@ -371,7 +596,7 @@ export default function EventDetailScreen() {
                   {event.requirements.map((item: string, idx: number) => (
                     <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
                       <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: eventColor, marginRight: 10 }} />
-                      <Text style={{ fontSize: 15, color: '#4B5563' }}>{item}</Text>
+                      <Text style={{ fontSize: 15, color: colors.text }}>{item}</Text>
                     </View>
                   ))}
                 </View>
@@ -383,7 +608,7 @@ export default function EventDetailScreen() {
                   {event.whatToBring.map((item: string, idx: number) => (
                     <View key={idx} style={{ flexDirection: 'row', alignItems: 'center', marginBottom: 4 }}>
                       <Ionicons name="add-circle" size={14} color={eventColor} style={{ marginRight: 6 }} />
-                      <Text style={{ fontSize: 15, color: '#4B5563' }}>{item}</Text>
+                      <Text style={{ fontSize: 15, color: colors.text }}>{item}</Text>
                     </View>
                   ))}
                 </View>
@@ -392,36 +617,61 @@ export default function EventDetailScreen() {
               {event.additionalInfo && (
                 <View>
                   <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text, marginBottom: 6 }}>Notes</Text>
-                  <Text style={{ fontSize: 15, color: '#4B5563' }}>{event.additionalInfo}</Text>
+                  <Text style={{ fontSize: 15, color: colors.text }}>{event.additionalInfo}</Text>
                 </View>
               )}
             </View>
           ) : null}
 
-          {/* Online Link */}
-          {(event.locationType === 'online' || event.locationType === 'hybrid') && event.onlineMeetingLink && (
-            <TouchableOpacity 
-              style={{ 
-                marginTop: 32, 
-                backgroundColor: '#EFF6FF', 
-                borderRadius: 20, 
-                padding: 20, 
-                flexDirection: 'row', 
-                alignItems: 'center',
-                borderWidth: 1,
-                borderColor: '#DBEAFE'
-              }}
-              onPress={() => { if (event.onlineMeetingLink) Linking.openURL(event.onlineMeetingLink).catch(() => {}); }}
-            >
-              <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: '#3B82F6', alignItems: 'center', justifyContent: 'center', marginRight: 16 }}>
-                <Ionicons name="videocam" size={24} color={colors.surface} />
+          {/* Online Link — only after a confirmed (and paid) registration */}
+          {event.locationType === 'online' && (event.hasOnlineMeeting || !!event.onlineMeetingLink) && (
+            canJoinOnline || (!event.isPaid && event.registrationRequired === false) ? (
+              <TouchableOpacity 
+                style={{ 
+                  marginTop: 32, 
+                  backgroundColor: colors.surfaceSecondary, 
+                  borderRadius: 20, 
+                  padding: 20, 
+                  flexDirection: 'row', 
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: colors.border
+                }}
+                onPress={openMeetingLink}
+              >
+                <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginRight: 16 }}>
+                  <Ionicons name="videocam" size={24} color={colors.surface} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>Join Online Meeting</Text>
+                  <Text style={{ fontSize: 14, color: colors.primary }}>Tap to open the meeting link</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={20} color={colors.primary} />
+              </TouchableOpacity>
+            ) : (
+              <View
+                style={{
+                  marginTop: 32,
+                  backgroundColor: colors.surfaceSecondary,
+                  borderRadius: 20,
+                  padding: 20,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  borderWidth: 1,
+                  borderColor: colors.border
+                }}
+              >
+                <View style={{ width: 44, height: 44, borderRadius: 12, backgroundColor: colors.textSecondary, alignItems: 'center', justifyContent: 'center', marginRight: 16 }}>
+                  <Ionicons name="lock-closed" size={22} color={colors.surface} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 16, fontWeight: '700', color: colors.text }}>Online Event</Text>
+                  <Text style={{ fontSize: 14, color: colors.textSecondary }}>
+                    {isPaymentPending ? 'Complete payment to unlock the meeting link' : 'Register to get the meeting link'}
+                  </Text>
+                </View>
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 16, fontWeight: '700', color: '#1E40AF' }}>Join Online Meeting</Text>
-                <Text style={{ fontSize: 14, color: '#3B82F6' }}>Link is active for registered users</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color="#3B82F6" />
-            </TouchableOpacity>
+            )
           )}
 
           {/* Organizer */}
@@ -471,7 +721,7 @@ export default function EventDetailScreen() {
             {event.accessType === 'membership'
               ? 'Members Only'
               : event.isPaid
-              ? `Rs. ${priceValue}`
+              ? `${currencySymbol(event.currency)}${priceValue}`
               : 'Free'}
           </Text>
         </View>
@@ -501,7 +751,7 @@ export default function EventDetailScreen() {
           </TouchableOpacity>
         ) : event.hasAttended ? (
           <View style={{ 
-            backgroundColor: '#3B82F6', 
+            backgroundColor: colors.primary, 
             paddingHorizontal: 32, 
             height: 56, 
             borderRadius: 16, 
@@ -512,10 +762,45 @@ export default function EventDetailScreen() {
             <Ionicons name="star" size={20} color={colors.surface} style={{ marginRight: 8 }} />
             <Text style={{ color: colors.surface, fontSize: 16, fontWeight: '700' }}>Attended</Text>
           </View>
+        ) : isPaymentPending ? (
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <TouchableOpacity
+              style={{ backgroundColor: '#F59E0B', paddingHorizontal: 20, height: 56, borderRadius: 16, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' }}
+              onPress={() => setShowRegisterForm(true)}
+              disabled={processing}
+            >
+              <Ionicons name="card" size={20} color={colors.surface} style={{ marginRight: 8 }} />
+              <Text style={{ color: colors.surface, fontSize: 16, fontWeight: '700' }}>Complete Payment</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={{ width: 56, height: 56, borderRadius: 16, backgroundColor: colors.surfaceSecondary, alignItems: 'center', justifyContent: 'center' }}
+              onPress={handleCancel}
+              disabled={processing}
+            >
+              {processing ? (
+                <ActivityIndicator color={colors.textSecondary} />
+              ) : (
+                <Ionicons name="close" size={22} color={colors.textSecondary} />
+              )}
+            </TouchableOpacity>
+          </View>
+        ) : isRegistered && eventStarted ? (
+          <View style={{
+            backgroundColor: colors.primary,
+            paddingHorizontal: 32,
+            height: 56,
+            borderRadius: 16,
+            alignItems: 'center',
+            justifyContent: 'center',
+            flexDirection: 'row'
+          }}>
+            <Ionicons name="checkmark-circle" size={20} color={colors.surface} style={{ marginRight: 8 }} />
+            <Text style={{ color: colors.surface, fontSize: 16, fontWeight: '700' }}>Registered</Text>
+          </View>
         ) : isRegistered ? (
           <TouchableOpacity
             style={{ 
-              backgroundColor: '#EF4444', 
+              backgroundColor: colors.danger, 
               paddingHorizontal: 24, 
               height: 56, 
               borderRadius: 16, 
@@ -535,6 +820,11 @@ export default function EventDetailScreen() {
               </>
             )}
           </TouchableOpacity>
+        ) : isOpenEvent ? (
+          <View style={{ backgroundColor: colors.surfaceSecondary, paddingHorizontal: 24, height: 56, borderRadius: 16, alignItems: 'center', justifyContent: 'center', flexDirection: 'row' }}>
+            <Ionicons name="people" size={20} color={colors.textSecondary} style={{ marginRight: 8 }} />
+            <Text style={{ color: colors.textSecondary, fontSize: 16, fontWeight: '700' }}>Open to all</Text>
+          </View>
         ) : (
           <TouchableOpacity
             style={{ 
@@ -617,9 +907,18 @@ export default function EventDetailScreen() {
             <View style={{ marginTop: 32 }}>
               {event.isPaid ? (
                 <>
-                  <View style={{ backgroundColor: '#FFFBEB', padding: 12, borderRadius: 12, marginBottom: 16, flexDirection: 'row', alignItems: 'center' }}>
-                    <Ionicons name="information-circle" size={18} color="#D97706" style={{ marginRight: 8 }} />
-                    <Text style={{ fontSize: 12, color: '#B45309', fontWeight: '600' }}>
+                  <TextInput
+                    value={form.couponCode}
+                    onChangeText={(text) => setForm({ ...form, couponCode: text })}
+                    placeholder="Coupon code (optional)"
+                    placeholderTextColor={colors.textSecondary}
+                    autoCapitalize="characters"
+                    autoCorrect={false}
+                    style={{ width: '100%', height: 52, backgroundColor: colors.background, borderWidth: 1, borderColor: colors.surfaceSecondary, borderRadius: 14, paddingHorizontal: 16, fontSize: 15, color: colors.text, marginBottom: 16 }}
+                  />
+                  <View style={{ backgroundColor: colors.surfaceSecondary, padding: 12, borderRadius: 12, marginBottom: 16, flexDirection: 'row', alignItems: 'center' }}>
+                    <Ionicons name="information-circle" size={18} color={colors.warning} style={{ marginRight: 8 }} />
+                    <Text style={{ fontSize: 12, color: colors.text, fontWeight: '600' }}>
                       Tickets are non-refundable once purchased.
                     </Text>
                   </View>
@@ -629,7 +928,7 @@ export default function EventDetailScreen() {
                     onPress={handlePaidEventPayment}
                   >
                     <Text style={{ color: colors.surface, fontSize: 18, fontWeight: '800' }}>
-                      {processing ? 'Processing...' : `Pay Rs. ${priceValue}`}
+                      {processing ? 'Processing...' : `Pay ${currencySymbol(event.currency)}${priceValue}`}
                     </Text>
                   </TouchableOpacity>
                 </>

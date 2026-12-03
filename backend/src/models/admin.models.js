@@ -15,12 +15,16 @@ export const ADMIN_MODULES = [
     'orders',
     'coupons',
     'community',
+    'mentor_groups',
     'notifications',
     'support',
     'analytics',
     'revenue',
     'referrals',
     'ai_recommendations',
+    'certificates',
+    'live_sessions',
+    'offers',
     'settings',
 ];
 
@@ -28,15 +32,27 @@ export const ADMIN_OPERATIONS = ['view', 'create', 'edit', 'delete'];
 
 const LEGACY_PERMISSION_MAP = {
     manage_users: ['users', 'memberships', 'plans'],
-    manage_courses: ['courses'],
+    manage_courses: ['courses', 'live_sessions'],
     manage_events: ['events'],
     manage_community: ['community'],
-    manage_shop: ['products', 'coupons'],
+    manage_mentor_groups: ['mentor_groups'],
+    manage_shop: ['products', 'coupons', 'offers'],
     manage_orders: ['orders'],
-    manage_content: ['podcasts', 'blogs', 'bookings', 'counseling', 'support', 'notifications'],
+    manage_content: ['podcasts', 'blogs', 'bookings', 'counseling', 'support', 'notifications', 'certificates'],
     manage_admins: ['settings'],
     view_analytics: ['analytics', 'revenue'],
 };
+
+const permissionScopeSchema = new mongoose.Schema({
+    mode: {
+        type: String,
+        enum: ['all', 'selected'],
+        default: 'all'
+    },
+    ids: [{
+        type: mongoose.Schema.Types.ObjectId
+    }]
+}, { _id: false });
 
 const adminSchema = new mongoose.Schema({
     name: {
@@ -74,6 +90,7 @@ const adminSchema = new mongoose.Schema({
             'manage_courses',
             'manage_events',
             'manage_community',
+            'manage_mentor_groups',
             'manage_shop',
             'manage_orders',
             'manage_content', // videos, pdfs
@@ -86,6 +103,14 @@ const adminSchema = new mongoose.Schema({
     operationPermissions: {
         type: mongoose.Schema.Types.Mixed,
         default: () => ({})
+    },
+    // Optional resource-level scope for permissions that support it.
+    // Missing or mode 'all' means unrestricted. Existing admins stay unrestricted.
+    permissionScopes: {
+        manage_courses: { type: permissionScopeSchema, default: undefined },
+        manage_events: { type: permissionScopeSchema, default: undefined },
+        manage_community: { type: permissionScopeSchema, default: undefined },
+        manage_mentor_groups: { type: permissionScopeSchema, default: undefined }
     },
     isActive: {
         type: Boolean,

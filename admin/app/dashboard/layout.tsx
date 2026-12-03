@@ -7,20 +7,26 @@ import { useAuthStore } from '@/lib/store/authStore';
 import Sidebar from '@/components/Sidebar';
 import Header from '@/components/Header';
 
-const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleKey?: string; superAdminOnly?: boolean }> = [
+const ROUTE_MODULE_MAP: Array<{ prefix: string; moduleKey?: string; permission?: string; superAdminOnly?: boolean }> = [
     { prefix: '/dashboard/settings', superAdminOnly: true },
     { prefix: '/dashboard/ai-recommendations', moduleKey: 'ai_recommendations' },
     { prefix: '/dashboard/notifications', moduleKey: 'notifications' },
     { prefix: '/dashboard/memberships', moduleKey: 'memberships' },
+    { prefix: '/dashboard/counseling-management', moduleKey: 'counseling' },
     { prefix: '/dashboard/counseling', moduleKey: 'counseling' },
+    { prefix: '/dashboard/mentor-groups', permission: 'manage_mentor_groups' },
     { prefix: '/dashboard/community', moduleKey: 'community' },
     { prefix: '/dashboard/analytics', moduleKey: 'analytics' },
-    { prefix: '/dashboard/referrals', moduleKey: 'referrals' },
+    { prefix: '/dashboard/referrals', moduleKey: 'referrals', superAdminOnly: true },
     { prefix: '/dashboard/products', moduleKey: 'products' },
     { prefix: '/dashboard/podcasts', moduleKey: 'podcasts' },
     { prefix: '/dashboard/bookings', moduleKey: 'bookings' },
     { prefix: '/dashboard/revenue', moduleKey: 'revenue' },
+    { prefix: '/dashboard/live-sessions', moduleKey: 'courses' },
+    { prefix: '/dashboard/viva', moduleKey: 'courses' },
+    { prefix: '/dashboard/certificates', moduleKey: 'users' },
     { prefix: '/dashboard/courses', moduleKey: 'courses' },
+    { prefix: '/dashboard/offers', moduleKey: 'coupons' },
     { prefix: '/dashboard/coupons', moduleKey: 'coupons' },
     { prefix: '/dashboard/support', moduleKey: 'support' },
     { prefix: '/dashboard/events', moduleKey: 'events' },
@@ -40,6 +46,7 @@ export default function DashboardLayout({
     const { data: session, status } = useSession();
     const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
     const user = useAuthStore((state) => state.user);
+    const hasPermission = useAuthStore((state) => state.hasPermission);
     const hasOperation = useAuthStore((state) => state.hasOperation);
     const token = useAuthStore((state) => state.token);
     const exchangeGoogleToken = useAuthStore((state) => state.exchangeGoogleToken);
@@ -101,6 +108,8 @@ export default function DashboardLayout({
         ? user?.role === 'super_admin'
         : matchedRoute.moduleKey
         ? user?.role === 'super_admin' || hasOperation(matchedRoute.moduleKey, 'view')
+        : matchedRoute.permission
+        ? user?.role === 'super_admin' || hasPermission(matchedRoute.permission)
         : true;
 
     return (

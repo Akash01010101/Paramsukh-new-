@@ -71,14 +71,14 @@ export const fireTrigger = async (triggerEvent, { referrerId, referredUserId, am
     if (awarded.length > 0 && config.notifyOnEarn) {
       const totalPoints = awarded.reduce((s, a) => s + a.points, 0);
       try {
-        const Notification = (await import('../models/notification.models.js')).default;
-        await Notification.create({
-          user: referrerId,
-          type: 'referral_earn',
+        const { sendNotification } = await import('../controller/notifications/notifications.controller.js');
+        await sendNotification(referrerId, {
+          type: 'general',
           title: 'Points Earned!',
-          body: `You earned ${totalPoints} referral points!`,
-          data: { awarded, triggerEvent },
-          isRead: false,
+          message: `You earned ${totalPoints} referral points!`,
+          icon: '🎁',
+          priority: 'medium',
+          actionUrl: '/(home)/referral',
         });
       } catch (_) {}
 
@@ -168,6 +168,33 @@ export const redeemPoints = async (userId, points, orderId) => {
   return { success: true, points, discount: points * config.pointValueInRupees, transactionId: tx._id };
 };
 
+export const reverseRedeemedPoints = async (userId, orderId) => {
+  const config = await ReferralConfig.findOne();
+  if (!config || !config.isActive) return { success: false, message: 'Referral system is inactive' };
+
+  const tx = await PointTransaction.findOne({ userId, type: 'redeemed', redeemedIn: orderId });
+  if (!tx) return { success: false, message: 'No redemption found for this order' };
+
+  const pointsToReverse = Math.abs(tx.points);
+
+  const user = await User.findOneAndUpdate(
+    { _id: userId },
+    { $inc: { referralPoints: pointsToReverse } },
+    { new: true }
+  );
+
+  tx.status = 'revoked';
+  tx.metadata = { ...tx.metadata, reversedAt: new Date(), reversedIn: orderId };
+  await tx.save();
+
+  return {
+    success: true,
+    pointsReversed: pointsToReverse,
+    transactionId: tx._id,
+    newBalance: user?.referralPoints
+  };
+};
+
 export const getReferralValidation = async (code, newUserId, ip) => {
   const normalizedCode = (code || '').trim().toUpperCase();
 
@@ -199,3 +226,8 @@ export const getReferralValidation = async (code, newUserId, ip) => {
 
   return { valid: true, referrer };
 };
+
+// Alias used by the auth controllers (authOTP / clerkAuth):
+//   validateReferral({ referralCode, newUserId, ip })
+export const validateReferral = ({ referralCode, newUserId, ip } = {}) =>
+  getReferralValidation(referralCode, newUserId, ip);

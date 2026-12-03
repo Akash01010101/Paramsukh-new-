@@ -13,6 +13,7 @@ import {
   authenticateWithBiometrics
 } from '../utils/biometricAuth';
 import { useMembershipStore } from './membershipStore';
+import { cleanupExpiredPendingPayments } from '../utils/paymentBrowser';
 import { getDeviceDetailsMobile } from '../utils/deviceInfo';
 
 interface User {
@@ -287,6 +288,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       
       // Clear membership cache on logout
       useMembershipStore.getState().clearMembership();
+
+      // Clear user-scoped stores so a different account on this device never
+      // sees the previous user's notifications or offline downloads.
+      try {
+        const [notifications, offlineVideo, offlinePodcast] = await Promise.all([
+          import('./notificationStore'),
+          import('./offlineVideoStore'),
+          import('./offlinePodcastStore'),
+        ]);
+        notifications.useNotificationStore.getState().reset();
+        await offlineVideo.useOfflineVideoStore.getState().reset();
+        await offlinePodcast.useOfflinePodcastStore.getState().reset();
+      } catch (_) {}
     }
   },
 
@@ -369,6 +383,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
 
         set({ user, token, refreshToken: await getRefreshTokenSecurely() });
+
+        // Clean up expired pending payments on app resume
+        cleanupExpiredPendingPayments().catch(err => {
+          if (__DEV__) console.warn('[PendingPayments] Cleanup failed:', err);
+        });
+
         return { success: true, user };
       }
 

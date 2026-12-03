@@ -2,18 +2,21 @@ import { Stack, usePathname, useRouter } from 'expo-router';
 import './global.css';
 import { usePushNotifications } from '../hooks/usePushNotifications';
 import { useEffect, useMemo, useState } from 'react';
-import { View, ActivityIndicator } from 'react-native';
+import { View, ActivityIndicator, Appearance } from 'react-native';
 import { useAuthStore, setClerkSignOut } from '../store/authStore';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { getPendingPaymentLinks, isPendingPaymentExpired, clearPendingPaymentLinks } from '../utils/paymentBrowser';
 import AIAssistantWidget from '../components/AIAssistantWidget';
 import { ClerkProvider, useUser, useAuth } from '@clerk/clerk-expo';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { StatusBar } from 'expo-status-bar';
 import * as SecureStore from 'expo-secure-store';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import Constants from 'expo-constants';
 import { useThemeStore } from '../store/themeStore';
+import { useNetworkStore } from '../store/networkStore';
+import OfflineBanner from '../components/OfflineBanner';
 
 const tokenCache = {
   async getToken(key: string) {
@@ -58,6 +61,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isSyncing, setIsSyncing] = useState(false);
+  const [clerkLoadTimedOut, setClerkLoadTimedOut] = useState(false);
   const isAuthRoute = useMemo(
     () => pathname === '/signin' || pathname === '/signup',
     [pathname]
@@ -73,6 +77,16 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     setClerkSignOut(clerkSignOut);
   }, [clerkSignOut]);
+
+  // Don't let Clerk's load block the app forever when there's no network.
+  // After a short grace period, fall back to the locally cached session.
+  useEffect(() => {
+    if (isClerkLoaded) return;
+    const timer = setTimeout(() => setClerkLoadTimedOut(true), 4000);
+    return () => clearTimeout(timer);
+  }, [isClerkLoaded]);
+
+  const clerkResolved = isClerkLoaded || clerkLoadTimedOut;
 
   // Effect 1: Clerk -> Backend sync
   useEffect(() => {
@@ -198,7 +212,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     }
   }, [user, token, isAuthRoute, isOnboardingRoute, pathname, isClerkLoaded, isSyncing]);
 
-  if (!isClerkLoaded || isSyncing) {
+  if (!clerkResolved || isSyncing) {
     return (
       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
         <ActivityIndicator size="large" color="#F1842D" />
@@ -246,6 +260,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 export default function RootLayout() {
   const [isReady, setIsReady] = useState(false);
   const colors = useThemeStore((s) => s.colors);
+  const reconnectCount = useNetworkStore((s) => s.reconnectCount);
 
   useEffect(() => {
     async function initAuth() {
@@ -254,6 +269,79 @@ export default function RootLayout() {
       setIsReady(true);
     }
     initAuth();
+  }, []);
+
+  // Track connectivity globally and drive the offline banner + reconnect refresh.
+  // Uses a dynamic import so builds without the native NetInfo module don't crash.
+  useEffect(() => {
+    let unsubscribe: (() => void) | undefined;
+
+    (async () => {
+      try {
+        const NetInfo = (await import('@react-native-community/netinfo')).default;
+        const apply = (state: any) => {
+          const online = state?.isConnected === true && state?.isInternetReachable !== false;
+          useNetworkStore.getState().setOnline(online);
+        };
+        unsubscribe = NetInfo.addEventListener(apply);
+        NetInfo.fetch().then(apply).catch(() => {});
+      } catch {
+        // Native module unavailable (older dev build) — offline detection disabled.
+      }
+    })();
+
+    return () => {
+      try {
+        unsubscribe?.();
+      } catch {}
+    };
+  }, []);
+
+  // When connectivity is restored, refresh the cached user/session so screens update.
+  useEffect(() => {
+    if (reconnectCount === 0) return;
+    useAuthStore.getState().fetchCurrentUser?.().catch(() => {});
+  }, [reconnectCount]);
+
+  useEffect(() => {
+    const subscription = Appearance.addChangeListener(({ colorScheme }) => {
+      useThemeStore.getState().syncWithSystem();
+    });
+    return () => subscription.remove();
+  }, []);
+
+  // Prevent screenshots / screen recording app-wide (Android FLAG_SECURE).
+  // Uses a dynamic import so older dev builds without the native module don't crash.
+  // Demo channels (development, preview, production-apk) allow screen sharing via
+  // EXPO_PUBLIC_ALLOW_SCREEN_CAPTURE=true; store production builds stay protected.
+  useEffect(() => {
+    const screenCaptureAllowed = process.env.EXPO_PUBLIC_ALLOW_SCREEN_CAPTURE === 'true'
+      || (__DEV__ && process.env.EXPO_PUBLIC_ALLOW_SCREEN_CAPTURE !== 'false');
+    if (screenCaptureAllowed) {
+      return;
+    }
+
+    let restore: (() => void) | undefined;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const ScreenCapture = await import('expo-screen-capture');
+        await ScreenCapture.preventScreenCaptureAsync();
+        if (!cancelled) {
+          restore = () => {
+            ScreenCapture.allowScreenCaptureAsync().catch(() => {});
+          };
+        }
+      } catch {
+        // Native module unavailable (e.g. an older dev build) — silently skip.
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      restore?.();
+    };
   }, []);
 
   if (!isReady) {
@@ -270,18 +358,21 @@ export default function RootLayout() {
     '';
 
   return (
-    <SafeAreaProvider>
-      <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
-        <AuthGuard>
-          <View style={{ flex: 1, backgroundColor: colors.background }}>
-            <StatusBar style={colors.statusBarStyle} />
-            <ErrorBoundary>
-              <RootNavigator />
-            </ErrorBoundary>
-            <AIAssistantWidget />
-          </View>
-        </AuthGuard>
-      </ClerkProvider>
-    </SafeAreaProvider>
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <SafeAreaProvider>
+        <ClerkProvider publishableKey={publishableKey} tokenCache={tokenCache}>
+          <AuthGuard>
+            <View style={{ flex: 1, backgroundColor: colors.background }}>
+              <StatusBar style={colors.statusBarStyle} />
+              <OfflineBanner />
+              <ErrorBoundary>
+                <RootNavigator />
+              </ErrorBoundary>
+              <AIAssistantWidget />
+            </View>
+          </AuthGuard>
+        </ClerkProvider>
+      </SafeAreaProvider>
+    </GestureHandlerRootView>
   );
 }

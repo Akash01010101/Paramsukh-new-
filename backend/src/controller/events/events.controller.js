@@ -1,6 +1,86 @@
 import { Event } from '../../models/event.models.js';
+import { EventRegistration } from '../../models/eventRegistration.models.js';
 import { escapeRegex } from '../../utils/sanitizeUtils.js';
+import { getAdminFromRequest, isValidAdminApiKey } from '../../middleware/adminAuth.js';
+import { getScopedIds } from '../../middleware/permissionScope.js';
+import { notifyNewEvent } from '../../services/notificationAutomation.service.js';
+import { sendNotification } from '../notifications/notifications.controller.js';
+import { cancelRegistrationWithSideEffects } from '../../services/eventRegistration.service.js';
 import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
+
+const PUBLIC_EVENT_SELECT = '-__v -onlineMeetingLink';
+const ALLOWED_CURRENCIES = ['INR', 'USD', 'EUR'];
+
+const shapePublicEvent = (event, isLocked = false) => {
+  const raw = typeof event?.toObject === 'function' ? event.toObject() : { ...(event || {}) };
+  delete raw.onlineMeetingLink;
+  const taken = Number(raw.currentAttendees || 0) + Number(raw.reservedSeats || 0);
+  return {
+    ...raw,
+    isLocked,
+    hasOnlineMeeting: raw.locationType === 'online',
+    isFull: raw.maxAttendees != null && taken >= Number(raw.maxAttendees),
+    spotsLeft: raw.maxAttendees == null ? null : Math.max(0, Number(raw.maxAttendees) - taken),
+  };
+};
+
+const enrichPublicEventsWithAccess = async (events, userId) => {
+  return Promise.all(
+    events.map(async (ev) => {
+      let isLocked = false;
+      if (ev.accessType === 'membership' && (ev.requiredMemberships || []).length > 0) {
+        const check = await hasAnyRequiredMembership(userId, ev.requiredMemberships);
+        isLocked = !check.hasAccess;
+      }
+      return shapePublicEvent(ev, isLocked);
+    })
+  );
+};
+
+const validateEventFields = ({
+  isPaid,
+  price,
+  earlyBirdPrice,
+  earlyBirdEndDate,
+  startTime,
+  endTime,
+  registrationDeadline,
+  maxAttendees,
+  currency,
+  currentAttendees = 0,
+  reservedSeats = 0,
+}) => {
+  if (currency && !ALLOWED_CURRENCIES.includes(String(currency).toUpperCase())) {
+    return `Currency must be one of: ${ALLOWED_CURRENCIES.join(', ')}`;
+  }
+  if (Number(price) < 0 || Number(earlyBirdPrice || 0) < 0) {
+    return 'Prices cannot be negative';
+  }
+  if (isPaid && !(Number(price) > 0)) {
+    return 'Paid events must have a price greater than 0';
+  }
+  const start = startTime ? new Date(startTime) : null;
+  const end = endTime ? new Date(endTime) : null;
+  if (start && end && end <= start) {
+    return 'End time must be after start time';
+  }
+  if (earlyBirdPrice != null && Number(earlyBirdPrice) > 0 && Number(earlyBirdPrice) >= Number(price)) {
+    return 'Early bird price must be lower than the regular price';
+  }
+  if (earlyBirdEndDate && start && new Date(earlyBirdEndDate) > start) {
+    return 'Early bird end date must be before the event starts';
+  }
+  if (registrationDeadline && start && new Date(registrationDeadline) > start) {
+    return 'Registration deadline must be before the event starts';
+  }
+  if (
+    maxAttendees != null
+    && Number(maxAttendees) < Number(currentAttendees) + Number(reservedSeats)
+  ) {
+    return 'Capacity cannot be lower than the seats already taken';
+  }
+  return null;
+};
 
 /**
  * Create a new event
@@ -29,9 +109,9 @@ export const createEvent = async (req, res) => {
       coordinates,
       category,
       tags,
-      isPaid,
       accessType,
       requiredMemberships,
+      isPaid,
       price,
       currency,
       earlyBirdPrice,
@@ -49,14 +129,57 @@ export const createEvent = async (req, res) => {
     } = req.body;
 
     // organizerId must come from the authenticated admin, not the request body
-    const organizerId = req.admin?._id || null;
+    const organizerId = req.admin?._id || req.admin?.id || null;
+
+    const resolvedLocationType = ['physical', 'online'].includes(locationType)
+      ? locationType
+      : 'physical';
+    const trimmedMeetingLink = onlineMeetingLink ? String(onlineMeetingLink).trim() : '';
+    const meetingLinkRequired = resolvedLocationType === 'online';
+
+    if (meetingLinkRequired && !trimmedMeetingLink) {
+      return res.status(400).json({
+        success: false,
+        message: "Online meeting link is required for online events"
+      });
+    }
+    if (meetingLinkRequired && !/^https?:\/\//i.test(trimmedMeetingLink)) {
+      return res.status(400).json({
+        success: false,
+        message: "Online meeting link must start with http:// or https://"
+      });
+    }
+
+    // Location is required except for purely online events (defaulted to "Online").
+    const resolvedLocation = String(location || '').trim()
+      || (resolvedLocationType === 'online' ? 'Online' : '');
 
     // Validate required fields
-    if (!title || !eventDate || !eventTime || !startTime || !location || !category) {
+    if (!title || !eventDate || !eventTime || !startTime || !resolvedLocation || !category) {
       return res.status(400).json({
         success: false,
         message: "Required fields: title, eventDate, eventTime, startTime, location, category"
       });
+    }
+
+    const resolvedAccessType = accessType || (isPaid ? 'paid' : 'free');
+    const resolvedIsPaid = resolvedAccessType === 'paid';
+    const resolvedPrice = resolvedIsPaid ? price : 0;
+    const resolvedMemberships = resolvedAccessType === 'membership' && Array.isArray(requiredMemberships) ? requiredMemberships : [];
+
+    const semanticError = validateEventFields({
+      isPaid: resolvedIsPaid,
+      price: resolvedPrice,
+      earlyBirdPrice,
+      earlyBirdEndDate,
+      startTime,
+      endTime,
+      registrationDeadline,
+      maxAttendees,
+      currency,
+    });
+    if (semanticError) {
+      return res.status(400).json({ success: false, message: semanticError });
     }
 
     // Create event
@@ -74,17 +197,17 @@ export const createEvent = async (req, res) => {
       startTime: new Date(startTime),
       endTime: endTime ? new Date(endTime) : null,
       timezone,
-      location,
-      locationType,
+      location: resolvedLocation,
+      locationType: resolvedLocationType,
       address,
-      onlineMeetingLink,
+      onlineMeetingLink: resolvedLocationType === 'physical' ? null : (trimmedMeetingLink || null),
       coordinates,
       category,
       tags,
-      isPaid: (accessType === 'paid' ? true : (accessType === 'free' || accessType === 'membership' ? false : isPaid)),
-      accessType: accessType || (isPaid ? 'paid' : 'free'),
-      requiredMemberships: (accessType || (isPaid ? 'paid' : 'free')) === 'membership' && Array.isArray(requiredMemberships) ? requiredMemberships : [],
-      price: (accessType || (isPaid ? 'paid' : 'free')) === 'paid' ? price : 0,
+      accessType: resolvedAccessType,
+      requiredMemberships: resolvedMemberships,
+      isPaid: resolvedIsPaid,
+      price: resolvedPrice,
       currency,
       earlyBirdPrice,
       earlyBirdEndDate: earlyBirdEndDate ? new Date(earlyBirdEndDate) : null,
@@ -102,6 +225,10 @@ export const createEvent = async (req, res) => {
     });
 
     console.log("✅ Event created:", event.title);
+
+    notifyNewEvent(event).catch((error) =>
+      console.error('Event notification failed:', error?.message)
+    );
 
     return res.status(201).json({
       success: true,
@@ -143,6 +270,7 @@ export const getAllEvents = async (req, res) => {
       search,
       upcoming,
       past,
+      includeCancelled,
       page = 1,
       limit = 20,
       sortBy = 'eventDate',
@@ -151,6 +279,12 @@ export const getAllEvents = async (req, res) => {
 
     // Build query
     const query = { isActive: true };
+
+    const admin = isValidAdminApiKey(req) ? null : await getAdminFromRequest(req);
+    const scopedEventIds = getScopedIds(admin, 'manage_events');
+    if (scopedEventIds !== null) {
+      query._id = { $in: scopedEventIds };
+    }
 
     // Filter by upcoming/past/status
     const isUpcoming = upcoming === 'true' || status === 'upcoming';
@@ -165,6 +299,8 @@ export const getAllEvents = async (req, res) => {
       query.startTime = { $lt: now };
     } else if (status) {
       query.status = status;
+    } else if (includeCancelled !== 'true') {
+      query.status = { $ne: 'cancelled' };
     }
 
     // Filter by category
@@ -210,23 +346,12 @@ export const getAllEvents = async (req, res) => {
         .sort(sortOptions)
         .skip(skip)
         .limit(limitNum)
-        .select('-__v'),
+        .select(PUBLIC_EVENT_SELECT)
+        .lean(),
       Event.countDocuments(query)
     ]);
 
-    const userId = req.user?._id;
-    const enrichedEvents = await Promise.all(
-      events.map(async (ev) => {
-        const obj = ev.toObject();
-        let isLocked = false;
-        if (obj.accessType === 'membership' && (obj.requiredMemberships || []).length > 0) {
-          const check = await hasAnyRequiredMembership(userId, obj.requiredMemberships);
-          isLocked = !check.hasAccess;
-        }
-        return { ...obj, isLocked };
-      })
-    );
-
+    const enrichedEvents = await enrichPublicEventsWithAccess(events, req.user?._id);
     const totalPages = Math.ceil(totalCount / limitNum);
 
     return res.status(200).json({
@@ -269,7 +394,7 @@ export const getEventById = async (req, res) => {
 
     const event = await Event.findById(id)
       .populate('requiredMemberships', 'title slug')
-      .select('-__v');
+      .select(PUBLIC_EVENT_SELECT);
 
     if (!event) {
       return res.status(404).json({
@@ -278,14 +403,10 @@ export const getEventById = async (req, res) => {
       });
     }
 
-    const eventObj = event.toObject();
     let isLocked = false;
-    if (eventObj.accessType === 'membership' && (eventObj.requiredMemberships || []).length > 0) {
-      const check = await hasAnyRequiredMembership(req.user?._id, eventObj.requiredMemberships);
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const check = await hasAnyRequiredMembership(req.user?._id, event.requiredMemberships);
       isLocked = !check.hasAccess;
-      if (isLocked) {
-        eventObj.onlineMeetingLink = null;
-      }
     }
 
     // Get current price (considers early bird pricing)
@@ -295,12 +416,12 @@ export const getEventById = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",
-      event: { ...eventObj, isLocked },
+      event: shapePublicEvent(event, isLocked),
       meta: {
         currentPrice,
         canRegister,
         isFull: event.isFull(),
-        spotsLeft: event.maxAttendees ? event.maxAttendees - event.currentAttendees : null
+        spotsLeft: event.spotsLeft()
       }
     });
 
@@ -324,6 +445,35 @@ export const getEventById = async (req, res) => {
 };
 
 /**
+ * Get an event by ID for the admin editor (includes the meeting link).
+ * GET /api/events/admin/:id
+ */
+export const getEventByIdAdmin = async (req, res) => {
+  try {
+    const event = await Event.findById(req.params.id).select('-__v');
+    if (!event) {
+      return res.status(404).json({ success: false, message: "Event not found" });
+    }
+    return res.status(200).json({
+      success: true,
+      event,
+      meta: {
+        currentPrice: event.getCurrentPrice(),
+        canRegister: event.canRegister(),
+        isFull: event.isFull(),
+        spotsLeft: event.spotsLeft(),
+      }
+    });
+  } catch (error) {
+    if (error.name === 'CastError') {
+      return res.status(400).json({ success: false, message: "Invalid event ID format" });
+    }
+    console.error("❌ Error fetching event for admin:", error);
+    return res.status(500).json({ success: false, message: "Internal server error" });
+  }
+};
+
+/**
  * Get event by slug
  * GET /api/events/slug/:slug
  */
@@ -338,13 +488,21 @@ export const getEventBySlug = async (req, res) => {
       });
     }
 
-    const event = await Event.findOne({ slug }).select('-__v');
+    const event = await Event.findOne({ slug })
+      .populate('requiredMemberships', 'title slug')
+      .select(PUBLIC_EVENT_SELECT);
 
     if (!event) {
       return res.status(404).json({
         success: false,
         message: "Event not found"
       });
+    }
+
+    let isLocked = false;
+    if (event.accessType === 'membership' && (event.requiredMemberships || []).length > 0) {
+      const check = await hasAnyRequiredMembership(req.user?._id, event.requiredMemberships);
+      isLocked = !check.hasAccess;
     }
 
     // Get current price (considers early bird pricing)
@@ -354,12 +512,12 @@ export const getEventBySlug = async (req, res) => {
     return res.status(200).json({
       success: true,
       message: "Event fetched successfully",
-      event,
+      event: shapePublicEvent(event, isLocked),
       meta: {
         currentPrice,
         canRegister,
         isFull: event.isFull(),
-        spotsLeft: event.maxAttendees ? event.maxAttendees - event.currentAttendees : null
+        spotsLeft: event.spotsLeft()
       }
     });
 
@@ -437,6 +595,75 @@ export const updateEvent = async (req, res) => {
       });
     }
 
+    const semanticError = validateEventFields({
+      isPaid: updateData.isPaid !== undefined ? updateData.isPaid : event.isPaid,
+      price: updateData.price !== undefined ? updateData.price : event.price,
+      earlyBirdPrice: updateData.earlyBirdPrice !== undefined ? updateData.earlyBirdPrice : event.earlyBirdPrice,
+      earlyBirdEndDate: updateData.earlyBirdEndDate !== undefined ? updateData.earlyBirdEndDate : event.earlyBirdEndDate,
+      startTime: updateData.startTime !== undefined ? updateData.startTime : event.startTime,
+      endTime: updateData.endTime !== undefined ? updateData.endTime : event.endTime,
+      registrationDeadline: updateData.registrationDeadline !== undefined ? updateData.registrationDeadline : event.registrationDeadline,
+      maxAttendees: updateData.maxAttendees !== undefined ? updateData.maxAttendees : event.maxAttendees,
+      currency: updateData.currency !== undefined ? updateData.currency : event.currency,
+      currentAttendees: event.currentAttendees,
+      reservedSeats: event.reservedSeats,
+    });
+    if (semanticError) {
+      return res.status(400).json({ success: false, message: semanticError });
+    }
+
+    if (updateData.accessType) {
+      if (updateData.accessType === 'paid') {
+        updateData.isPaid = true;
+        updateData.requiredMemberships = [];
+      } else if (updateData.accessType === 'free') {
+        updateData.isPaid = false;
+        updateData.price = 0;
+        updateData.earlyBirdPrice = 0;
+        updateData.requiredMemberships = [];
+      } else if (updateData.accessType === 'membership') {
+        updateData.isPaid = false;
+        updateData.price = 0;
+        updateData.earlyBirdPrice = 0;
+      }
+    }
+
+    if (updateData.isPaid === false) {
+      updateData.price = 0;
+      updateData.earlyBirdPrice = 0;
+    }
+
+    // Keep the meeting link consistent with the (possibly updated) location type.
+    const effectiveLocationType = updateData.locationType ?? event.locationType;
+    const meetingLinkRequired = effectiveLocationType === 'online';
+
+    if (meetingLinkRequired) {
+      const link = updateData.onlineMeetingLink !== undefined
+        ? String(updateData.onlineMeetingLink || '').trim()
+        : String(event.onlineMeetingLink || '').trim();
+
+      if (!link) {
+        return res.status(400).json({
+          success: false,
+          message: "Online meeting link is required for online events"
+        });
+      }
+      if (!/^https?:\/\//i.test(link)) {
+        return res.status(400).json({
+          success: false,
+          message: "Online meeting link must start with http:// or https://"
+        });
+      }
+      updateData.onlineMeetingLink = link;
+
+      if (updateData.location !== undefined && !String(updateData.location).trim()) {
+        updateData.location = 'Online';
+      }
+    } else {
+      // Physical events must not carry a meeting link.
+      updateData.onlineMeetingLink = null;
+    }
+
     Object.assign(event, updateData);
     await event.save();
 
@@ -487,6 +714,18 @@ export const deleteEvent = async (req, res) => {
       return res.status(400).json({
         success: false,
         message: "Event ID is required"
+      });
+    }
+
+    const paidRegistrations = await EventRegistration.countDocuments({
+      eventId: id,
+      paymentStatus: 'completed',
+      status: { $ne: 'cancelled' },
+    });
+    if (paidRegistrations > 0) {
+      return res.status(400).json({
+        success: false,
+        message: "This event has paid registrations. Cancel the event first so refunds can be processed."
       });
     }
 
@@ -545,15 +784,19 @@ export const getUpcomingEvents = async (req, res) => {
     }
 
     const events = await Event.find(query)
+      .populate('requiredMemberships', 'title slug')
       .sort({ startTime: 1 })
-      .limit(parseInt(limit))
-      .select('-__v');
+      .limit(Math.min(100, Math.max(1, parseInt(limit) || 10)))
+      .select(PUBLIC_EVENT_SELECT)
+      .lean();
+
+    const enrichedEvents = await enrichPublicEventsWithAccess(events, req.user?._id);
 
     return res.status(200).json({
       success: true,
       message: "Upcoming events fetched successfully",
-      events,
-      count: events.length
+      events: enrichedEvents,
+      count: enrichedEvents.length
     });
 
   } catch (error) {
@@ -584,24 +827,30 @@ export const getPastEvents = async (req, res) => {
       query.category = category;
     }
 
-    const skip = (parseInt(page) - 1) * parseInt(limit);
+    const pageNum = Math.max(1, parseInt(page) || 1);
+    const limitNum = Math.min(100, Math.max(1, parseInt(limit) || 10));
+    const skip = (pageNum - 1) * limitNum;
 
     const [events, totalCount] = await Promise.all([
       Event.find(query)
+        .populate('requiredMemberships', 'title slug')
         .sort({ eventDate: -1 })
         .skip(skip)
-        .limit(parseInt(limit))
-        .select('-__v'),
+        .limit(limitNum)
+        .select(PUBLIC_EVENT_SELECT)
+        .lean(),
       Event.countDocuments(query)
     ]);
+
+    const enrichedEvents = await enrichPublicEventsWithAccess(events, req.user?._id);
 
     return res.status(200).json({
       success: true,
       message: "Past events fetched successfully",
-      events,
+      events: enrichedEvents,
       pagination: {
-        currentPage: parseInt(page),
-        totalPages: Math.ceil(totalCount / parseInt(limit)),
+        currentPage: pageNum,
+        totalPages: Math.ceil(totalCount / limitNum),
         totalEvents: totalCount
       }
     });
@@ -631,12 +880,7 @@ export const cancelEvent = async (req, res) => {
       });
     }
 
-    const event = await Event.findByIdAndUpdate(
-      id,
-      { status: 'cancelled' },
-      { new: true }
-    ).select('-__v');
-
+    const event = await Event.findById(id);
     if (!event) {
       return res.status(404).json({
         success: false,
@@ -644,22 +888,73 @@ export const cancelEvent = async (req, res) => {
       });
     }
 
-    console.log("✅ Event cancelled:", event.title);
-
-    // Cascade to registrations — mark pending/confirmed as cancelled
-    const { EventRegistration } = await import('../../models/eventRegistration.models.js');
-    const regResult = await EventRegistration.updateMany(
-      { eventId: id, status: { $in: ['pending', 'confirmed', 'attended'] } },
-      { $set: { status: 'cancelled', notes: 'Event was cancelled by Admin' } }
-    );
-    if (regResult.modifiedCount > 0) {
-      console.log(`✅ Cancelled ${regResult.modifiedCount} registrations for cancelled event: ${id}`);
+    if (event.status === 'cancelled') {
+      return res.status(200).json({
+        success: true,
+        message: "Event is already cancelled",
+        event,
+        cancelledCount: 0,
+        refundedCount: 0,
+        refundFailedCount: 0,
+      });
     }
+
+    event.status = 'cancelled';
+    await event.save();
+
+    // Cancel pending + confirmed registrations and refund the paid ones.
+    // Attended registrations are preserved as attendance history.
+    const registrations = await EventRegistration.find({
+      eventId: id,
+      status: { $in: ['pending', 'confirmed'] },
+    });
+
+    let refundedCount = 0;
+    let refundFailedCount = 0;
+
+    for (const registration of registrations) {
+      try {
+        const { refund } = await cancelRegistrationWithSideEffects(registration, {
+          cancelledBy: 'admin',
+          reason: 'Event cancelled by admin',
+          refund: true,
+        });
+
+        if (refund?.status === 'processed') refundedCount += 1;
+        if (refund?.status === 'failed') refundFailedCount += 1;
+
+        sendNotification(registration.userId, {
+          type: 'system',
+          title: 'Event Cancelled',
+          message: refund?.status === 'processed'
+            ? `"${event.title}" was cancelled. Your refund of ₹${Number(registration.refundAmount || 0)} has been processed.`
+            : `"${event.title}" was cancelled by the organizer.`,
+          icon: '📅',
+          relatedId: event._id,
+          relatedType: 'event',
+          actionUrl: `/event-detail?eventId=${event._id}`,
+          priority: 'high',
+        }).catch(() => {});
+      } catch (registrationError) {
+        console.error(`Failed to cancel registration ${registration._id}:`, registrationError.message);
+      }
+    }
+
+    const currentAttendees = await EventRegistration.countDocuments({
+      eventId: id,
+      status: { $in: ['confirmed', 'attended'] },
+    });
+    await Event.findByIdAndUpdate(id, { currentAttendees, reservedSeats: 0 });
+
+    console.log(`✅ Event cancelled: ${event.title} (${registrations.length} registrations cancelled)`);
 
     return res.status(200).json({
       success: true,
       message: "Event cancelled successfully",
-      event
+      event,
+      cancelledCount: registrations.length,
+      refundedCount,
+      refundFailedCount,
     });
 
   } catch (error) {
@@ -889,3 +1184,64 @@ export const deleteEventVideo = async (req, res) => {
   }
 };
 
+
+const escapeIcs = (value) => String(value || '')
+  .replace(/\\/g, '\\\\')
+  .replace(/\n/g, '\\n')
+  .replace(/,/g, '\\,')
+  .replace(/;/g, '\\;');
+
+const formatIcsDate = (date) => new Date(date).toISOString().replace(/[-:]/g, '').replace(/\.\d{3}Z$/, 'Z');
+
+/**
+ * Download an ICS calendar event for an event.
+ * GET /api/events/:id/calendar.ics
+ */
+export const downloadEventCalendar = async (req, res) => {
+  try {
+    const event = await Event.findById(req.params.id).lean();
+    if (!event || event.status === 'cancelled') {
+      return res.status(404).send('Event not found');
+    }
+
+    const start = new Date(event.startTime || event.eventDate);
+    const end = event.endTime
+      ? new Date(event.endTime)
+      : new Date(start.getTime() + 2 * 60 * 60 * 1000);
+
+    const addressText = event.address
+      ? [event.address.street, event.address.city, event.address.state, event.address.zipCode, event.address.country]
+          .filter(Boolean)
+          .join(', ')
+      : '';
+    const locationText = [event.location, addressText].filter(Boolean).join(' - ');
+    const descriptionLines = [
+      event.description || event.shortDescription || '',
+    ].filter(Boolean).join('\n');
+
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//ParamSukh//Events//EN',
+      'CALSCALE:GREGORIAN',
+      'METHOD:PUBLISH',
+      'BEGIN:VEVENT',
+      `UID:${event._id}@paramsukh`,
+      `DTSTAMP:${formatIcsDate(new Date())}`,
+      `DTSTART:${formatIcsDate(start)}`,
+      `DTEND:${formatIcsDate(end)}`,
+      `SUMMARY:${escapeIcs(event.title)}`,
+      `DESCRIPTION:${escapeIcs(descriptionLines)}`,
+      `LOCATION:${escapeIcs(locationText || 'Online')}`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+
+    res.setHeader('Content-Type', 'text/calendar; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="event-${event._id}.ics"`);
+    return res.status(200).send(ics);
+  } catch (error) {
+    console.error('Download Event Calendar Error:', error);
+    return res.status(500).send('Failed to generate calendar file');
+  }
+};

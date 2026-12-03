@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal, StyleSheet, Image, RefreshControl, Animated, Platform, Dimensions } from 'react-native';
+import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, Modal, StyleSheet, Image, RefreshControl, Animated, Platform, Dimensions, Linking, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -7,6 +7,7 @@ import Header from '../../components/Header';
 import { useEventStore } from '../../store/eventStore';
 import { useBottomTabBarHeight } from '../../hooks/useBottomTabBarHeight';
 import { useTheme } from '../../hooks/useTheme';
+import { formatTime12h } from '../../utils/dateTime';
 
 const { width } = Dimensions.get('window');
 
@@ -430,7 +431,7 @@ export default function EventsScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const [activeTab, setActiveTab] = useState<EventTab>('upcoming');
-  const { events, fetchEvents, isLoading, error } = useEventStore();
+  const { events, fetchEvents, isLoading, error, fetchMeetingLink, checkRegistrationStatus } = useEventStore();
   const [ticketModal, setTicketModal] = useState<{ visible: boolean; event: any }>({
     visible: false,
     event: null
@@ -465,8 +466,40 @@ export default function EventsScreen() {
     }
   };
 
-  const showTicket = (event: any) => {
+  const currencySymbol = (currency?: string) => (currency === 'USD' ? '$' : currency === 'EUR' ? '€' : '₹');
+
+  const formatEventAddress = (event: any): string => {
+    const a = event?.address;
+    if (!a) return '';
+    return [a.street, a.city, a.state, a.zipCode, a.country].filter(Boolean).join(', ');
+  };
+
+  const getEffectivePrice = (event: any) => {
+    const early = event?.earlyBirdPrice;
+    const end = event?.earlyBirdEndDate;
+    if (early && end && new Date(end) > new Date()) return early;
+    return event?.price ?? 0;
+  };
+
+  const showTicket = async (event: any) => {
     setTicketModal({ visible: true, event });
+    // Refresh the pass so ticket/status data is current.
+    await checkRegistrationStatus(event._id);
+    const updated = useEventStore.getState().events.find((item) => item._id === event._id);
+    if (updated) {
+      setTicketModal({ visible: true, event: updated });
+    }
+  };
+
+  const openTicketMeeting = async (eventId: string) => {
+    const result = await fetchMeetingLink(eventId);
+    if (result.success && result.url) {
+      Linking.openURL(result.url).catch(() => {
+        Alert.alert('Meeting', 'Could not open the meeting link.');
+      });
+      return;
+    }
+    Alert.alert('Meeting link', result.message || 'The meeting link is not available yet.');
   };
 
   const viewEventDetails = (eventId: string) => {
@@ -480,10 +513,21 @@ export default function EventsScreen() {
     const isPast = activeTab === 'past';
     const isRegistered = !!event.isRegistered;
     const hasAttended = !!event.hasAttended;
+    const isPending = isRegistered && event.paymentStatus === 'pending';
+    const isOpenEvent = event.registrationRequired === false;
+    const isCancelled = event.status === 'cancelled';
+    const isFull = event.maxAttendees != null && (event.currentAttendees || 0) + (event.reservedSeats || 0) >= event.maxAttendees;
+    const deadlinePassed = event.registrationDeadline ? new Date(event.registrationDeadline) < new Date() : false;
+    const isClosed = !isRegistered && !isPast && !isOpenEvent && (isCancelled || isFull || deadlinePassed);
+    const effectivePrice = getEffectivePrice(event);
     const cardColor = event.color || '#8B5CF6';
 
     const handlePress = () => {
       if (isPast) {
+        if (isRegistered) {
+          showTicket(event);
+          return;
+        }
         if (event.hasRecording || event.imageCount > 0) {
           router.push({
             pathname: '/event-media',
@@ -498,6 +542,8 @@ export default function EventsScreen() {
         } else {
           viewEventDetails(event._id);
         }
+      } else if (isPending) {
+        viewEventDetails(event._id);
       } else {
         if (isRegistered) {
           showTicket(event);
@@ -535,9 +581,15 @@ export default function EventsScreen() {
                 <Text style={[styles.categoryText, { color: cardColor }]}>{event.category}</Text>
               </View>
               {isRegistered && (
-                <View style={[styles.registeredBadge, hasAttended && { backgroundColor: '#3B82F6' }]}>
-                  <Ionicons name={hasAttended ? "star" : "checkmark-circle"} size={14} color={colors.surface} />
-                  <Text style={styles.registeredBadgeText}>{hasAttended ? 'Attended' : 'Registered'}</Text>
+                <View style={[styles.registeredBadge, hasAttended && { backgroundColor: '#3B82F6' }, isPending && { backgroundColor: '#F59E0B' }]}>
+                  <Ionicons name={hasAttended ? "star" : isPending ? "time" : "checkmark-circle"} size={14} color={colors.surface} />
+                  <Text style={styles.registeredBadgeText}>{hasAttended ? 'Attended' : isPending ? 'Payment Due' : 'Registered'}</Text>
+                </View>
+              )}
+              {isCancelled && (
+                <View style={[styles.registeredBadge, { backgroundColor: '#EF4444' }]}>
+                  <Ionicons name="close-circle" size={14} color={colors.surface} />
+                  <Text style={styles.registeredBadgeText}>Cancelled</Text>
                 </View>
               )}
             </View>
@@ -546,9 +598,9 @@ export default function EventsScreen() {
               <View style={[styles.priceTag, { backgroundColor: '#FEF3C7' }]}>
                 <Text style={[styles.priceText, { color: '#B45309' }]}>🔒 Members Only</Text>
               </View>
-            ) : event.isPaid && !isRegistered ? (
+            ) : event.isPaid && (!isRegistered || isPending) ? (
               <View style={styles.priceTag}>
-                <Text style={styles.priceText}>₹{event.price}</Text>
+                <Text style={styles.priceText}>{currencySymbol(event.currency)}{effectivePrice}</Text>
               </View>
             ) : null}
           </View>
@@ -565,7 +617,7 @@ export default function EventsScreen() {
               <View style={styles.cardMetaDot} />
               <View style={styles.cardMetaItem}>
                 <Ionicons name="time-outline" size={14} color={colors.textSecondary} />
-                <Text style={styles.cardMetaText}>{event.eventTime}</Text>
+                <Text style={styles.cardMetaText}>{formatTime12h(event.eventTime)}</Text>
               </View>
             </View>
 
@@ -592,16 +644,23 @@ export default function EventsScreen() {
               </View>
 
               <TouchableOpacity 
-                style={[styles.cardActionBtn, { backgroundColor: isRegistered ? (hasAttended ? '#3B82F6' : '#10B981') : cardColor }]}
+                style={[styles.cardActionBtn, { backgroundColor: isRegistered ? (hasAttended ? '#3B82F6' : isPending ? '#F59E0B' : '#10B981') : isClosed ? colors.textSecondary : cardColor }]}
                 onPress={() => {
                   handlePress();
                 }}
+                disabled={isClosed}
               >
                 <Text style={styles.cardActionBtnText}>
-                  {isRegistered ? (hasAttended ? 'View Pass' : 'View Ticket') : isPast ? 'Details' : 'Register'}
+                  {isCancelled ? 'Cancelled'
+                    : isPending ? 'Pay Now'
+                    : isRegistered ? (hasAttended ? 'View Pass' : 'View Ticket')
+                    : isPast ? 'Details'
+                    : isClosed ? 'Closed'
+                    : isOpenEvent ? 'View'
+                    : 'Register'}
                 </Text>
                 <Ionicons 
-                  name={isRegistered ? "qr-code" : isPast ? "chevron-forward" : "arrow-forward"} 
+                  name={isCancelled ? 'close-circle' : isPending ? 'card' : isRegistered ? 'qr-code' : isPast ? 'chevron-forward' : 'arrow-forward'} 
                   size={14} 
                   color={colors.surface} 
                 />
@@ -723,7 +782,7 @@ export default function EventsScreen() {
                    </View>
                    <View style={styles.ticketGridItem}>
                       <Text style={styles.ticketLabel}>TIME</Text>
-                      <Text style={styles.ticketValue}>{ticketModal.event?.eventTime}</Text>
+                      <Text style={styles.ticketValue}>{formatTime12h(ticketModal.event?.eventTime)}</Text>
                    </View>
                 </View>
 
@@ -734,14 +793,52 @@ export default function EventsScreen() {
                    </View>
                    <View style={styles.ticketGridItem}>
                       <Text style={styles.ticketLabel}>STATUS</Text>
-                      <View style={styles.statusBadge}>
-                         <View style={[styles.statusDot, ticketModal.event?.hasAttended && { backgroundColor: '#3B82F6' }]} />
-                         <Text style={[styles.statusText, ticketModal.event?.hasAttended && { color: '#3B82F6' }]}>
-                            {ticketModal.event?.hasAttended ? 'ATTENDED' : 'CONFIRMED'}
-                         </Text>
-                      </View>
+                       <View style={styles.statusBadge}>
+                          <View style={[styles.statusDot, ticketModal.event?.hasAttended && { backgroundColor: '#3B82F6' }, ticketModal.event?.paymentStatus === 'pending' && { backgroundColor: '#F59E0B' }]} />
+                          <Text style={[styles.statusText, ticketModal.event?.hasAttended && { color: '#3B82F6' }, ticketModal.event?.paymentStatus === 'pending' && { color: '#F59E0B' }]}>
+                             {ticketModal.event?.paymentStatus === 'pending' ? 'PENDING' : ticketModal.event?.hasAttended ? 'ATTENDED' : 'CONFIRMED'}
+                          </Text>
+                       </View>
                    </View>
                 </View>
+
+                {formatEventAddress(ticketModal.event) ? (
+                  <View style={{ marginTop: 16 }}>
+                    <Text style={styles.ticketLabel}>ADDRESS</Text>
+                    <Text style={styles.ticketValue}>{formatEventAddress(ticketModal.event)}</Text>
+                  </View>
+                ) : null}
+
+                {/* Online join link / physical directions */}
+                {ticketModal.event?.locationType === 'online' ? (
+                  (ticketModal.event?.paymentStatus === 'completed' || !ticketModal.event?.isPaid) ? (
+                    <TouchableOpacity
+                      style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: 14, backgroundColor: ticketModal.event?.color || '#F1842D' }}
+                      onPress={() => openTicketMeeting(ticketModal.event?._id)}
+                    >
+                      <Ionicons name="videocam" size={18} color="#FFF" />
+                      <Text style={{ color: '#FFF', fontWeight: '700', fontSize: 15 }}>Join Online Meeting</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <View style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: 14, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border }}>
+                      <Ionicons name="lock-closed" size={18} color={colors.textSecondary} />
+                      <Text style={{ color: colors.textSecondary, fontWeight: '600', fontSize: 14 }}>Complete payment to unlock the link</Text>
+                    </View>
+                  )
+                ) : (
+                  <TouchableOpacity
+                    style={{ marginTop: 18, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 14, borderRadius: 14, backgroundColor: colors.surfaceSecondary, borderWidth: 1, borderColor: colors.border }}
+                    onPress={() => {
+                      const query = formatEventAddress(ticketModal.event) || ticketModal.event?.location;
+                      if (!query) return;
+                      Linking.openURL(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`).catch(() => {});
+                    }}
+                  >
+                    <Ionicons name="navigate" size={18} color={colors.primary} />
+                    <Text style={{ color: colors.primary, fontWeight: '700', fontSize: 15 }}>Get Directions</Text>
+                  </TouchableOpacity>
+                )}
+
 
                 <View style={styles.ticketSeparator}>
                    <View style={styles.separatorDotLeft} />
@@ -753,7 +850,9 @@ export default function EventsScreen() {
                    <View style={styles.qrPlaceholder}>
                       <Ionicons name="qr-code" size={140} color={colors.text} />
                    </View>
-                   <Text style={styles.qrCodeText}>EVT-{ticketModal.event?._id?.slice(-8).toUpperCase()}</Text>
+                   <Text style={styles.qrCodeText}>
+                     {ticketModal.event?.ticketId || `EVT-${ticketModal.event?._id?.slice(-8).toUpperCase() || ''}`}
+                   </Text>
                 </View>
              </View>
 

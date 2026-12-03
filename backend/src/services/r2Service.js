@@ -1,10 +1,12 @@
 import {
   S3Client,
   PutObjectCommand,
+  GetObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
 } from '@aws-sdk/client-s3';
 import { Upload } from '@aws-sdk/lib-storage';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import fs from 'fs';
 import path from 'path';
 
@@ -35,11 +37,20 @@ if (isConfigured) {
   console.warn(' Cloudflare R2 not configured — video uploads will use local storage fallback');
 }
 
+if (isConfigured && !R2_PUBLIC_URL) {
+  console.error(
+    '❌ R2_PUBLIC_URL is not set — video uploads will fail with a 500. ' +
+    'Set it to the bucket public URL (e.g. https://pub-<hash>.r2.dev) in the backend environment.'
+  );
+}
+
 const MIME_BY_EXT = {
   jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png',
   webp: 'image/webp', gif: 'image/gif', svg: 'image/svg+xml',
   mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime',
   avi: 'video/x-msvideo', mkv: 'video/x-matroska',
+  mp3: 'audio/mpeg', m4a: 'audio/mp4', wav: 'audio/wav',
+  ogg: 'audio/ogg', aac: 'audio/aac', flac: 'audio/flac',
 };
 
 const guessContentType = (filename, fallback = 'application/octet-stream') => {
@@ -87,15 +98,52 @@ const generateKey = (folder, filename) => {
 };
 
 const buildPublicUrl = (key) => {
-  if (R2_PUBLIC_URL) {
-    return `${R2_PUBLIC_URL.replace(/\/$/, '')}/${key}`;
+  if (!R2_PUBLIC_URL) {
+    // The old fallback used `pub-${R2_ACCOUNT_ID}.r2.dev`, which is NOT a valid
+    // r2.dev host (the real one uses a bucket-specific hash) and returns 401.
+    // Refuse to generate a broken URL instead of silently storing one.
+    throw new Error(
+      'R2_PUBLIC_URL is not configured. Set it to the bucket public URL (e.g. https://pub-<hash>.r2.dev) before uploading videos.'
+    );
   }
-  return `https://pub-${process.env.R2_ACCOUNT_ID}.r2.dev/${key}`;
+  return `${R2_PUBLIC_URL.replace(/\/$/, '')}/${key}`;
+};
+
+/**
+ * Generate a presigned PUT URL so the client can upload a video DIRECTLY to R2,
+ * bypassing the backend/nginx/Cloudflare body-size limits. S3/R2 single PUT
+ * supports objects up to 5GB.
+ */
+export const getPresignedUploadUrl = async ({
+  filename = 'video.mp4',
+  contentType,
+  folder = 'videos',
+  expiresIn = 3600,
+} = {}) => {
+  if (!isConfigured || !s3Client) {
+    const error = new Error('Cloudflare R2 is not configured');
+    error.code = 'R2_NOT_CONFIGURED';
+    throw error;
+  }
+
+  const key = generateKey(folder, filename);
+  const ct = contentType || guessContentType(filename, 'video/mp4');
+
+  const command = new PutObjectCommand({
+    Bucket: R2_BUCKET,
+    Key: key,
+    ContentType: ct,
+  });
+
+  const uploadUrl = await getSignedUrl(s3Client, command, { expiresIn });
+  const publicUrl = buildPublicUrl(key);
+
+  return { uploadUrl, publicUrl, key, contentType: ct, expiresIn };
 };
 
 /**
  * Upload video to Cloudflare R2
- * Supports files up to 2GB via multipart upload
+ * Supports files up to 3GB via multipart upload
  */
 export const uploadVideo = async (fileInput, folder = 'videos', filename = 'video.mp4', opts = {}) => {
   const { contentType, cacheControl, contentDisposition } = opts;
@@ -123,6 +171,10 @@ export const uploadVideo = async (fileInput, folder = 'videos', filename = 'vide
   const ct = contentType || guessContentType(filename, 'video/mp4');
   const cc = cacheControl || 'public, max-age=31536000, immutable';
 
+  // Resolve the public URL before streaming the file. If R2_PUBLIC_URL is
+  // missing this throws immediately instead of after uploading a multi-GB video.
+  const publicUrl = buildPublicUrl(key);
+
   return withRetry(async () => {
     let body;
     let bytes = 0;
@@ -142,13 +194,13 @@ export const uploadVideo = async (fileInput, folder = 'videos', filename = 'vide
             CacheControl: cc,
             ContentDisposition: contentDisposition || 'inline',
           },
-          queueSize: 4,
-          partSize: 20 * 1024 * 1024,
+          queueSize: 10,
+          partSize: 50 * 1024 * 1024,
         });
 
         await upload.done();
         console.log(` Video uploaded to R2 (multipart): ${key}`);
-        return { success: true, url: buildPublicUrl(key), key, bytes };
+        return { success: true, url: publicUrl, key, bytes };
       }
 
       body = fs.createReadStream(fileInput);
@@ -173,7 +225,7 @@ export const uploadVideo = async (fileInput, folder = 'videos', filename = 'vide
     }));
 
     console.log(` Video uploaded to R2: ${key}`);
-    return { success: true, url: buildPublicUrl(key), key, bytes };
+    return { success: true, url: publicUrl, key, bytes };
   });
 };
 
@@ -231,10 +283,44 @@ export const getVideoUrl = (key) => {
   return buildPublicUrl(key);
 };
 
+/**
+ * Return a short-lived signed GET URL for an R2 object.
+ * Non-R2 / external URLs are returned unchanged so local dev and legacy
+ * Cloudinary assets keep working.
+ */
+export const getSignedMediaUrl = async (urlOrKey, expiresIn) => {
+  if (!urlOrKey) return urlOrKey;
+  if (!isConfigured || !s3Client) return urlOrKey;
+
+  const ttl = Number(expiresIn || process.env.R2_SIGNED_URL_TTL_SECONDS || 900);
+  const value = String(urlOrKey);
+  let key = null;
+
+  if (/^https?:\/\//i.test(value)) {
+    const publicBase = String(R2_PUBLIC_URL || '').replace(/\/$/, '');
+    if (!publicBase || !value.startsWith(publicBase)) return value;
+    key = extractKeyFromUrl(value);
+  } else {
+    key = value.replace(/^\//, '');
+  }
+
+  if (!key) return value;
+
+  try {
+    const command = new GetObjectCommand({ Bucket: R2_BUCKET, Key: key });
+    return await getSignedUrl(s3Client, command, { expiresIn: ttl });
+  } catch (error) {
+    console.error('Failed to sign R2 media URL:', error?.message);
+    return value;
+  }
+};
+
 export default {
   uploadVideo,
+  getPresignedUploadUrl,
   deleteVideo,
   videoExists,
   extractKeyFromUrl,
   getVideoUrl,
+  getSignedMediaUrl,
 };

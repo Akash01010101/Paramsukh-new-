@@ -11,12 +11,18 @@ const LEGACY_PERMISSION_MAP: Record<string, string[]> = {
     manage_courses: ['courses'],
     manage_events: ['events'],
     manage_community: ['community'],
+    manage_mentor_groups: ['community'],
     manage_shop: ['products', 'coupons'],
     manage_orders: ['orders'],
     manage_content: ['podcasts', 'blogs', 'bookings', 'counseling', 'support', 'notifications'],
     manage_admins: ['settings'],
     view_analytics: ['analytics', 'revenue'],
 };
+
+interface PermissionScope {
+    mode: 'all' | 'selected';
+    ids: string[];
+}
 
 interface AdminUser {
     _id: string;
@@ -25,6 +31,7 @@ interface AdminUser {
     role: 'super_admin' | 'admin';
     roleLabel?: string;
     permissions: string[];
+    permissionScopes?: Record<string, PermissionScope>;
     operationPermissions?: OperationPermissionsMap;
 }
 

@@ -7,16 +7,19 @@ import {
   Platform,
   Pressable,
   StyleSheet,
+  Text,
   View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useGlobalSearchParams, usePathname } from 'expo-router';
+import { usePathname } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import AIChatPanel from './AIChatPanel';
 import { useAIAssistantStore } from '../store/aiAssistantStore';
 import { useAuthStore } from '../store/authStore';
+import { useTheme } from '../hooks/useTheme';
+import type { ThemeColors } from '../theme/colors';
 import { buildAIScreenContext } from '../utils/aiScreenContext';
 
 const HIDDEN_PATHS = new Set([
@@ -50,16 +53,16 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 
 export default function AIAssistantWidget() {
   const pathname = usePathname();
-  const params = useGlobalSearchParams();
   const insets = useSafeAreaInsets();
   const { width: winWidth, height: winHeight } = Dimensions.get('window');
   const initialWidth = winWidth || 390;
   const initialHeight = winHeight || 844;
   const user = useAuthStore((state) => state.user);
+  const { colors } = useTheme();
+  const styles = useMemo(() => getStyles(colors), [colors]);
 
   const widgetPosition = useAIAssistantStore((state) => state.widgetPosition);
   const hydrated = useAIAssistantStore((state) => state.hydrated);
-  const hasActiveChat = useAIAssistantStore((state) => state.messages.length > 1);
   const hydrateAssistant = useAIAssistantStore((state) => state.hydrate);
   const setWidgetPosition = useAIAssistantStore((state) => state.setWidgetPosition);
 
@@ -75,6 +78,10 @@ export default function AIAssistantWidget() {
     () => TAB_SCREEN_PATHS.has(pathname) || TAB_SCREEN_PATHS.has(normalizedPath),
     [pathname, normalizedPath]
   );
+  const aiContext = useMemo(
+    () => buildAIScreenContext(normalizedPath),
+    [normalizedPath]
+  );
   const bottomOffset = useMemo(
     () => (isTabScreen ? 94 + insets.bottom : 28 + insets.bottom),
     [insets.bottom, isTabScreen]
@@ -85,11 +92,6 @@ export default function AIAssistantWidget() {
   const position = useRef(new Animated.ValueXY({ x: defaultInitX, y: defaultInitY })).current;
   const interactionScale = useRef(new Animated.Value(1)).current;
   const dragStateRef = useRef({ moved: false, releasedAt: 0 });
-
-  const screenContext = useMemo(
-    () => buildAIScreenContext(pathname, params),
-    [pathname, params]
-  );
 
   const getBounds = useCallback(() => {
     const minY = insets.top + TOP_SAFE_OFFSET;
@@ -261,45 +263,21 @@ export default function AIAssistantWidget() {
       <Modal
         visible={isOpen}
         animationType="slide"
-        transparent
         onRequestClose={() => setIsOpen(false)}
       >
-        <View style={styles.overlay}>
-          {!hasActiveChat ? (
-            <Pressable style={styles.overlayDismiss} onPress={() => setIsOpen(false)} />
-          ) : null}
-          <View
-            style={[
-              styles.sheet,
-              hasActiveChat && styles.sheetChat,
-              {
-                paddingTop: hasActiveChat ? insets.top : 0,
-                paddingBottom: Math.max(insets.bottom, 12),
-              },
-            ]}
-          >
-            <LinearGradient
-              colors={['rgba(255,248,239,0.95)', 'rgba(248,243,236,1)']}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={styles.sheetGlow}
-            />
-            {!hasActiveChat ? <View style={styles.handle} /> : null}
-            <AIChatPanel
-              compact
-              title="Ask ParamSukh AI"
-              subtitle="Guidance that follows your journey in the app"
-              onClose={() => setIsOpen(false)}
-              context={screenContext}
-            />
-          </View>
-        </View>
+        <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+          <AIChatPanel
+            compact
+            onClose={() => setIsOpen(false)}
+            context={aiContext}
+          />
+        </SafeAreaView>
       </Modal>
     </>
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = (colors: ThemeColors) => StyleSheet.create({
   fabWrap: {
     position: 'absolute',
     borderRadius: FAB_SIZE / 2,
@@ -387,7 +365,7 @@ const styles = StyleSheet.create({
     width: 17,
     height: 17,
     borderRadius: 9,
-    backgroundColor: '#FFF8F0',
+    backgroundColor: colors.surface,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
@@ -397,7 +375,7 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#31B878',
+    backgroundColor: colors.success,
   },
   overlay: {
     flex: 1,
@@ -408,7 +386,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sheet: {
-    backgroundColor: '#F8F3EC',
+    backgroundColor: colors.background,
     borderTopLeftRadius: 32,
     borderTopRightRadius: 32,
     height: Platform.OS === 'web' ? '94%' : '92%',
@@ -431,9 +409,76 @@ const styles = StyleSheet.create({
     width: 50,
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#D8C8B5',
+    backgroundColor: colors.border,
     alignSelf: 'center',
     marginTop: 12,
     marginBottom: 0,
+  },
+  sheetComingSoon: {
+    backgroundColor: colors.background,
+    borderTopLeftRadius: 32,
+    borderTopRightRadius: 32,
+    overflow: 'hidden',
+    shadowColor: '#000000',
+    shadowOffset: { width: 0, height: -8 },
+    shadowOpacity: 0.12,
+    shadowRadius: 18,
+    elevation: 14,
+  },
+  comingSoon: {
+    alignItems: 'center',
+    paddingHorizontal: 28,
+    paddingTop: 12,
+    paddingBottom: 8,
+  },
+  comingSoonIcon: {
+    width: 72,
+    height: 72,
+    borderRadius: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 16,
+  },
+  comingSoonTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: colors.text,
+    letterSpacing: 0.3,
+    marginBottom: 10,
+  },
+  comingSoonBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: colors.surfaceSecondary,
+    borderWidth: 1,
+    borderColor: colors.border,
+    marginBottom: 16,
+  },
+  comingSoonBadgeText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: colors.primary,
+  },
+  comingSoonText: {
+    fontSize: 14,
+    lineHeight: 21,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  comingSoonButton: {
+    paddingHorizontal: 32,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: colors.primary,
+  },
+  comingSoonButtonText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: colors.surface,
   },
 });

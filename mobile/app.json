@@ -2,24 +2,37 @@
   "expo": {
     "name": "Paramsukh Online Gurukul",
     "slug": "paramsukh-online-gurukul",
-    "version": "1.0.8",
+    "version": "1.0.10",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "paramsukh",
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
-      "buildNumber": "8",
+      "buildNumber": "10",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio"
+        ],
+        "ITSAppUsesNonExemptEncryption": false,
+        "LSApplicationQueriesSchemes": [
+          "tez",
+          "phonepe",
+          "paytmmp",
+          "upi"
         ]
-      }
+      },
+      "bundleIdentifier": "com.paramsukh.onlinegurukul"
     },
     "android": {
       "package": "com.paramsukh.onlinegurukul",
-      "versionCode": 8,
+      "versionCode": 10,
       "googleServicesFile": "./google-services.json",
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#A070B0",
         "foregroundImage": "./assets/images/android-icon-foreground.png"
@@ -36,7 +49,9 @@
         "expo-splash-screen",
         {
           "backgroundColor": "#ffffff",
-          "image": "./assets/images/splash-icon.png",
+          "image": "./assets/images/logo-n-splash.png",
+          "imageWidth": 180,
+          "resizeMode": "contain",
           "dark": {
             "backgroundColor": "#ffffff"
           }
@@ -53,7 +68,8 @@
           "defaultChannel": "default",
           "sounds": []
         }
-      ]
+      ],
+      "expo-audio"
     ],
     "experiments": {
       "typedRoutes": true
@@ -67,6 +83,10 @@
         "projectId": "d49ac848-8a56-4fe6-bfb3-7b4ad8a7a570"
       }
     },
-    "owner": "akash01010101"
+    "owner": "webvision",
+    "runtimeVersion": "1.0.9",
+    "updates": {
+      "url": "https://u.expo.dev/d49ac848-8a56-4fe6-bfb3-7b4ad8a7a570"
+    }
   }
 }

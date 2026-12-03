@@ -1,15 +1,17 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, Loader2, Check } from 'lucide-react';
 import apiClient from '@/lib/api/client';
 import toast from 'react-hot-toast';
-import MembershipAccessSelector from './MembershipAccessSelector';
+import MembershipAccessSelector from '@/components/MembershipAccessSelector';
 
 interface BusinessHour {
     start: string;
     end: string;
     isActive: boolean;
+    breakStart?: string | null;
+    breakEnd?: string | null;
 }
 
 interface BusinessHours {
@@ -29,14 +31,15 @@ interface CounselingService {
     duration: string;
     price: number;
     isFree: boolean;
-    accessType?: 'free' | 'membership' | 'paid';
-    requiredMemberships?: string[];
     color: string;
     bgColor: string;
     icon: string;
     counselorName: string;
     intervalMinutes?: number;
     businessHours?: BusinessHours;
+    timezone?: string;
+    accessType?: 'free' | 'membership' | 'paid';
+    requiredMemberships?: string[];
 }
 
 interface CounselingServiceForm {
@@ -54,6 +57,7 @@ interface CounselingServiceForm {
     counselorName: string;
     intervalMinutes: number;
     businessHours: BusinessHours;
+    timezone: string;
 }
 
 interface ServiceModalProps {
@@ -91,6 +95,7 @@ const ICONS = ['help-buoy', 'heart', 'briefcase', 'people', 'school', 'medical',
 
 export default function CounselingServiceModal({ isOpen, onClose, service, onSuccess }: ServiceModalProps) {
     const [loading, setLoading] = useState(false);
+    const lastPaidPrice = useRef(999);
 
     const [formData, setFormData] = useState<CounselingServiceForm>({
         title: '',
@@ -105,18 +110,27 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
         icon: 'help-buoy',
         counselorName: 'Expert Counselor',
         intervalMinutes: 60,
-        businessHours: INITIAL_BUSINESS_HOURS
+        businessHours: INITIAL_BUSINESS_HOURS,
+        timezone: 'Asia/Kolkata'
     });
 
     useEffect(() => {
         if (service) {
+            const derivedAccessType: 'free' | 'membership' | 'paid' =
+                service.accessType || (service.isFree ? 'free' : 'paid');
             setFormData({
                 ...service,
-                accessType: service.accessType || (service.isFree ? 'free' : 'paid'),
-                requiredMemberships: (service.requiredMemberships || []).map((m: any) => typeof m === 'string' ? m : m?._id).filter(Boolean),
+                accessType: derivedAccessType,
+                requiredMemberships: Array.isArray(service.requiredMemberships)
+                    ? service.requiredMemberships.map((m: any) => (typeof m === 'string' ? m : m?._id)).filter(Boolean)
+                    : [],
                 intervalMinutes: service.intervalMinutes ?? 60,
-                businessHours: service.businessHours ?? INITIAL_BUSINESS_HOURS
+                businessHours: service.businessHours ?? INITIAL_BUSINESS_HOURS,
+                timezone: service.timezone || 'Asia/Kolkata'
             });
+            if (!service.isFree && service.price > 0) {
+                lastPaidPrice.current = service.price;
+            }
         } else {
             setFormData({
                 title: '',
@@ -131,7 +145,8 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                 icon: 'help-buoy',
                 counselorName: 'Expert Counselor',
                 intervalMinutes: 60,
-                businessHours: INITIAL_BUSINESS_HOURS
+                businessHours: INITIAL_BUSINESS_HOURS,
+                timezone: 'Asia/Kolkata'
             });
         }
     }, [service, isOpen]);
@@ -150,7 +165,7 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
         });  
     };        
         
-    const updateTime = (day: keyof BusinessHours, field: 'start' | 'end', value: string) => {
+    const updateTime = (day: keyof BusinessHours, field: 'start' | 'end' | 'breakStart' | 'breakEnd', value: string) => {
         setFormData({
             ...formData,
             businessHours: {
@@ -160,16 +175,80 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
         });    
     };
 
+    const setBreak = (day: keyof BusinessHours, enabled: boolean) => {
+        setFormData({
+            ...formData,
+            businessHours: {
+                ...formData.businessHours,
+                [day]: {
+                    ...formData.businessHours[day],
+                    breakStart: enabled ? (formData.businessHours[day].breakStart || '13:00') : null,
+                    breakEnd: enabled ? (formData.businessHours[day].breakEnd || '14:00') : null,
+                }
+            }
+        });
+    };
+
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
+
+        const durationMinutes = Number(String(formData.duration).match(/(\d+)/)?.[1] || 0);
+        if (durationMinutes && formData.intervalMinutes > durationMinutes) {
+            toast.error('Slot interval cannot exceed the session duration');
+            return;
+        }
+        for (const day of DAYS) {
+            const hours = formData.businessHours[day];
+            if (!hours.isActive) continue;
+            if (!hours.start || !hours.end || hours.end <= hours.start) {
+                toast.error(`${day}: end time must be after start time`);
+                return;
+            }
+            if (hours.breakStart || hours.breakEnd) {
+                if (!hours.breakStart || !hours.breakEnd || hours.breakEnd <= hours.breakStart) {
+                    toast.error(`${day}: break end must be after break start`);
+                    return;
+                }
+                if (hours.breakStart < hours.start || hours.breakEnd > hours.end) {
+                    toast.error(`${day}: break must be inside the working hours`);
+                    return;
+                }
+            }
+        }
+
         setLoading(true);
 
         try {
+            const payload = {
+                title: formData.title.trim(),
+                description: formData.description,
+                duration: formData.duration,
+                price: formData.accessType === 'paid' ? Number(formData.price) || 0 : 0,
+                isFree: formData.accessType === 'free',
+                accessType: formData.accessType,
+                requiredMemberships: formData.accessType === 'membership' ? formData.requiredMemberships : [],
+                color: formData.color,
+                bgColor: formData.bgColor,
+                icon: formData.icon,
+                counselorName: formData.counselorName,
+                intervalMinutes: formData.intervalMinutes,
+                businessHours: formData.businessHours,
+                timezone: formData.timezone || 'Asia/Kolkata',
+            };
+
             if (service?._id) {
-                await apiClient.put(`/api/counseling/admin/services/${service._id}`, formData);
+                const response = await apiClient.put(`/api/counseling/admin/services/${service._id}`, payload);
+                if (response.data?.success === false) {
+                    toast.error(response.data.message || 'Failed to update service');
+                    return;
+                }
                 toast.success('Service updated successfully');
             } else {
-                await apiClient.post('/api/counseling/admin/services', formData);
+                const response = await apiClient.post('/api/counseling/admin/services', payload);
+                if (response.data?.success === false) {
+                    toast.error(response.data.message || 'Failed to create service');
+                    return;
+                }
                 toast.success('Service created successfully');
             }
             onSuccess();
@@ -236,7 +315,7 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                             />
                         </div>
 
-                        {/* Price & Free Toggle */}
+                        {/* Price (only when Paid) */}
                         <div>
                             <label className="block text-sm font-medium text-gray-700 mb-2">Price (₹)</label>
                             <div className="relative">
@@ -265,22 +344,43 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                             />
                         </div>
 
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-2">Timezone</label>
+                            <select
+                                value={formData.timezone}
+                                onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
+                                className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 outline-none transition text-gray-900"
+                            >
+                                <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                                <option value="Asia/Dubai">Asia/Dubai</option>
+                                <option value="Europe/London">Europe/London</option>
+                                <option value="America/New_York">America/New_York</option>
+                                <option value="America/Los_Angeles">America/Los_Angeles</option>
+                                <option value="UTC">UTC</option>
+                            </select>
+                        </div>
+
                         <div className="col-span-2">
                             <MembershipAccessSelector
                                 accessType={formData.accessType}
                                 requiredMemberships={formData.requiredMemberships}
                                 allowPaid={true}
-                                paidLabel="Paid Booking (Charge Price)"
-                                onAccessTypeChange={(val) =>
+                                paidLabel="Paid Booking (Per Session)"
+                                onAccessTypeChange={(val) => {
+                                    if (val !== 'paid' && formData.price > 0) {
+                                        lastPaidPrice.current = formData.price;
+                                    }
                                     setFormData({
                                         ...formData,
                                         accessType: val,
                                         isFree: val === 'free',
-                                        price: val === 'paid' ? (formData.price || 999) : 0,
-                                        requiredMemberships: val === 'membership' ? formData.requiredMemberships : [],
-                                    })
+                                        price: val === 'paid' ? (lastPaidPrice.current || 999) : 0,
+                                        requiredMemberships: val === 'membership' ? formData.requiredMemberships : []
+                                    });
+                                }}
+                                onMembershipsChange={(ids) =>
+                                    setFormData({ ...formData, requiredMemberships: ids })
                                 }
-                                onMembershipsChange={(ids) => setFormData({ ...formData, requiredMemberships: ids })}
                             />
                         </div>
 
@@ -304,20 +404,47 @@ export default function CounselingServiceModal({ isOpen, onClose, service, onSuc
                                         </div>
                                         
                                         {formData.businessHours[day].isActive ? (
-                                            <div className="flex items-center gap-3 flex-1">
-                                                <input
-                                                    type="time"
-                                                    value={formData.businessHours[day].start}
-                                                    onChange={(e) => updateTime(day, 'start', e.target.value)}
-                                                    className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
-                                                />
-                                                <span className="text-gray-400 text-sm">to</span>
-                                                <input
-                                                    type="time"
-                                                    value={formData.businessHours[day].end}
-                                                    onChange={(e) => updateTime(day, 'end', e.target.value)}
-                                                    className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
-                                                />
+                                            <div className="flex flex-col gap-2 flex-1">
+                                                <div className="flex items-center gap-3">
+                                                    <input
+                                                        type="time"
+                                                        value={formData.businessHours[day].start}
+                                                        onChange={(e) => updateTime(day, 'start', e.target.value)}
+                                                        className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                                                    />
+                                                    <span className="text-gray-400 text-sm">to</span>
+                                                    <input
+                                                        type="time"
+                                                        value={formData.businessHours[day].end}
+                                                        onChange={(e) => updateTime(day, 'end', e.target.value)}
+                                                        className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                                                    />
+                                                </div>
+                                                {(formData.businessHours[day].breakStart != null || formData.businessHours[day].breakEnd != null) ? (
+                                                    <div className="flex items-center gap-3">
+                                                        <span className="text-xs text-gray-500 w-12">Break</span>
+                                                        <input
+                                                            type="time"
+                                                            value={formData.businessHours[day].breakStart || '13:00'}
+                                                            onChange={(e) => updateTime(day, 'breakStart', e.target.value)}
+                                                            className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                                                        />
+                                                        <span className="text-gray-400 text-sm">to</span>
+                                                        <input
+                                                            type="time"
+                                                            value={formData.businessHours[day].breakEnd || '14:00'}
+                                                            onChange={(e) => updateTime(day, 'breakEnd', e.target.value)}
+                                                            className="px-2 py-1.5 border border-gray-300 rounded-lg text-sm bg-white text-gray-900"
+                                                        />
+                                                        <button type="button" onClick={() => setBreak(day, false)} className="text-xs text-red-500 hover:underline">
+                                                            Remove
+                                                        </button>
+                                                    </div>
+                                                ) : (
+                                                    <button type="button" onClick={() => setBreak(day, true)} className="text-xs text-blue-600 self-start hover:underline">
+                                                        + Add break (2nd shift)
+                                                    </button>
+                                                )}
                                             </div>
                                         ) : (
                                             <div className="flex-1 flex items-center">

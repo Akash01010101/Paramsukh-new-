@@ -8,15 +8,21 @@ import {
   StyleSheet,
   StatusBar,
   Alert,
+  AppState,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import * as WebBrowser from 'expo-web-browser';
 import { WebView } from 'react-native-webview';
+import apiClient from '../utils/apiClient';
 import { useCourseStore, Assignment } from '../store/courseStore';
 import { useAuthStore } from '../store/authStore';
-import { useOfflineVideoStore } from '../store/offlineVideoStore';
+import {
+  useOfflineVideoStore,
+  isDownloadableVideoUrl,
+  isPlayableVideoFile,
+} from '../store/offlineVideoStore';
 import { hasActiveMembership } from '../utils/membership';
 import { useTheme } from '../hooks/useTheme';
 
@@ -72,7 +78,7 @@ export default function VideoPlayerScreen() {
   headerCourse: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: colors.surface,
   },
   headerVideo: {
     fontSize: 12,
@@ -125,7 +131,7 @@ export default function VideoPlayerScreen() {
   /* External player */
   extPlayerBg: {
     ...StyleSheet.absoluteFillObject as any,
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.text,
   },
   extPlayBtn: {
     width: 88,
@@ -167,14 +173,14 @@ export default function VideoPlayerScreen() {
   },
   infoMetaText: {
     fontSize: 13,
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontWeight: '500',
   },
   infoMetaDivider: {
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: '#0F172A',
+    backgroundColor: colors.text,
     marginHorizontal: 10,
   },
   downloadSection: {
@@ -194,7 +200,7 @@ export default function VideoPlayerScreen() {
     backgroundColor: '#64748B',
   },
   downloadBtnText: {
-    color: '#FFFFFF',
+    color: colors.surface,
     fontWeight: '700',
     fontSize: 14,
   },
@@ -217,7 +223,7 @@ export default function VideoPlayerScreen() {
   },
   downloadHint: {
     marginTop: 10,
-    color: '#94A3B8',
+    color: colors.textSecondary,
     fontSize: 12,
     lineHeight: 18,
   },
@@ -232,7 +238,7 @@ export default function VideoPlayerScreen() {
   assignmentHeading: {
     fontSize: 13,
     fontWeight: '700',
-    color: '#94A3B8',
+    color: colors.textSecondary,
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 12,
@@ -262,7 +268,7 @@ export default function VideoPlayerScreen() {
   },
   assignmentMeta: {
     fontSize: 11,
-    color: '#94A3B8',
+    color: colors.textSecondary,
     marginTop: 1,
   },
 
@@ -282,7 +288,7 @@ export default function VideoPlayerScreen() {
   markBtnText: {
     fontSize: 15,
     fontWeight: '700',
-    color: '#FFFFFF',
+    color: colors.surface,
   },
 });
   const router = useRouter();
@@ -305,31 +311,57 @@ export default function VideoPlayerScreen() {
   const videoUrl = params.videoUrl as string;
   const courseId = params.courseId as string;
   const videoId = params.videoId as string;
-  const isFreePreview = params.isFree === '1' || params.isIntro === '1';
-
-  // Block access if not enrolled (prevents deep-link bypass), unless watching free intro / free preview lesson
+  const isIntroParam = params.isIntro === '1';
+  const isFreePreview = params.isFree === '1' || params.isFree === 'true' || isIntroParam;
+  // Block access if not enrolled (prevents deep-link bypass).
+  // Free preview videos and course intro videos are allowed through without enrollment.
   const [accessChecked, setAccessChecked] = useState(false);
+  const [accessDenied, setAccessDenied] = useState(false);
   useEffect(() => {
-    if (isFreePreview || !courseId || !token) { setAccessChecked(true); return; }
+    if (!courseId || !token) {
+      setAccessChecked(true);
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
-        // fetchEnrollmentProgress clears stale state before fetching —
-        // so after the await, enrollmentProgress === null means genuinely not enrolled
+        if (isIntroParam) {
+          if (!useCourseStore.getState().currentCourse?.introVideoUrl) {
+            await useCourseStore.getState().fetchCourseById(courseId);
+          }
+          const hasIntro = Boolean(useCourseStore.getState().currentCourse?.introVideoUrl);
+          if (!cancelled) {
+            setAccessDenied(!hasIntro);
+            setAccessChecked(true);
+          }
+          return;
+        }
+
         await useCourseStore.getState().fetchEnrollmentProgress(courseId);
         const progress = useCourseStore.getState().enrollmentProgress;
-        if (!cancelled && !progress) {
-          Alert.alert('Access Denied', 'Please enroll in this course first.', [
-            { text: 'OK', onPress: () => router.back() }
-          ]);
+        if (progress) {
+          if (!cancelled) setAccessChecked(true);
+          return;
         }
+
+        // Not enrolled: allow only a genuinely free-preview lesson. Verify from
+        // the server payload instead of trusting the route param.
+        if (!useCourseStore.getState().currentCourse?.videos?.some((v) => String(v._id) === String(videoId))) {
+          await useCourseStore.getState().fetchCourseById(courseId);
+        }
+        const video = useCourseStore.getState().currentCourse?.videos?.find(
+          (item) => String(item._id) === String(videoId)
+        );
+        const allowed = Boolean(video?.isFree && video?.videoUrl);
+        if (!cancelled) setAccessDenied(!allowed);
       } catch {
-        // On network error, allow through — backend will enforce access
+        if (!cancelled) setAccessDenied(true);
+      } finally {
+        if (!cancelled) setAccessChecked(true);
       }
-      if (!cancelled) setAccessChecked(true);
     })();
     return () => { cancelled = true; };
-  }, [courseId, token, isFreePreview]);
+  }, [courseId, token, videoId, isIntroParam]);
 
   // Find linked assignments
   const video = currentCourse?.videos?.find(v => v._id === videoId);
@@ -341,24 +373,128 @@ export default function VideoPlayerScreen() {
   const localDownload = getDownload(videoId);
   const effectiveVideoUrl = localDownload?.localUri || videoUrl;
   const isOfflinePlayback = !!localDownload?.localUri && effectiveVideoUrl === localDownload.localUri;
-  const canDownloadOffline = !isFreePreview && !!videoId && !!courseId && !!videoUrl && isDirectVideoUrl(videoUrl);
+  const canDownloadOffline = !isFreePreview && !!videoId && !!courseId && !!videoUrl && isDownloadableVideoUrl(videoUrl);
   const isPremiumMember = hasActiveMembership(user);
   const downloadProgress = progressByVideoId[videoId] || 0;
   const downloadInProgress = !!activeDownloads[videoId];
 
   const isMountedRef = useRef(true);
+  const hasAutoPlayedRef = useRef(false);
+  const lastKnownPositionRef = useRef(0);
+  const lastKnownDurationRef = useRef(0);
+  const lastSavedAtRef = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [marked, setMarked] = useState(false);
+  const [watchProgressRatio, setWatchProgressRatio] = useState(0);
+  const [hasReached99, setHasReached99] = useState(false);
+
+  // Persist the resume point only when playback is paused/left.
+  // Continue Learning ignores courses that were never started.
+  const persistVideoPosition = useCallback(async (force = false) => {
+    if (!token || !courseId || !videoId) return;
+
+    const position = lastKnownPositionRef.current;
+    const duration = lastKnownDurationRef.current;
+    if (!Number.isFinite(position) || position <= 0) return;
+
+    const now = Date.now();
+    if (!force && now - lastSavedAtRef.current < 5000) return;
+    lastSavedAtRef.current = now;
+
+    try {
+      await apiClient.patch(`/enrollments/course/${courseId}/position`, {
+        videoId,
+        positionSeconds: Math.floor(position),
+        durationSeconds: Math.round(Number.isFinite(duration) ? duration : 0),
+        isPaused: true,
+      });
+    } catch {
+      // Best-effort: a failed save should not interrupt playback.
+    }
+  }, [token, courseId, videoId]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        void persistVideoPosition(true);
+      }
+    });
+
+    return () => {
+      subscription.remove();
+      void persistVideoPosition(true);
+    };
+  }, [persistVideoPosition]);
+
+  // Sync initial completion status from store if already completed
+  const enrollmentProgress = useCourseStore((s) => s.enrollmentProgress);
+  useEffect(() => {
+    if (enrollmentProgress?.completedVideos?.includes(videoId)) {
+      setMarked(true);
+      setHasReached99(true);
+      setWatchProgressRatio(1);
+    }
+  }, [enrollmentProgress, videoId]);
 
   // expo-video player (only created when needed)
-  const player = useVideoPlayer(
-    useNativePlayer ? { uri: effectiveVideoUrl } : null,
-    (p) => {
-      p.loop = false;
-      p.play();
-    }
+  // IMPORTANT: the source passed to useVideoPlayer must stay stable for the
+  // lifetime of the screen. Changing it makes expo-video release and recreate
+  // the native player mid-render, which crashes SurfaceVideoView with
+  // "Cannot use shared object that was already released" and the video never plays.
+  // We initialize from the remote URL and switch to the offline file via replaceAsync.
+  const initialSource = React.useMemo(
+    () => (useNativePlayer ? { uri: videoUrl } : null),
+    [useNativePlayer, videoUrl]
   );
+  const player = useVideoPlayer(initialSource, (p) => {
+    p.loop = false;
+    p.play();
+  });
+
+  const hasSeekedRef = useRef(false);
+  useEffect(() => {
+    if (!player || !enrollmentProgress || hasSeekedRef.current) return;
+    const saved = Number(enrollmentProgress.lastVideoPositionSeconds) || 0;
+    if (saved < 5) return;
+
+    const subscription = player.addListener('statusChange', (status: any) => {
+      if (hasSeekedRef.current) return;
+      if (status?.status !== 'readyToPlay') return;
+      const duration = Number(status.duration) || 0;
+      if (duration > 0 && saved < duration - 2) {
+        player.currentTime = saved;
+      }
+      hasSeekedRef.current = true;
+    });
+
+    return () => { subscription?.remove?.(); };
+  }, [player, enrollmentProgress]);
+
+  // Switch to the downloaded (offline) file without recreating the native player.
+  // Only do so if the file is a valid, playable video — otherwise a corrupt/partial
+  // download (e.g. an HLS manifest or an error page) crashes playback.
+  useEffect(() => {
+    if (!player || !useNativePlayer) return;
+    const localUri = localDownload?.localUri;
+    if (!localUri || localUri === videoUrl) return;
+
+    let cancelled = false;
+    (async () => {
+      const playable = await isPlayableVideoFile(localUri);
+      if (cancelled || !playable) return;
+      // Replacing the source resets playback, so re-arm autoplay and resume.
+      hasAutoPlayedRef.current = false;
+      player
+        .replaceAsync({ uri: localUri })
+        .then(() => player.play())
+        .catch(() => {});
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [player, useNativePlayer, localDownload?.localUri, videoUrl]);
 
   React.useEffect(() => {
     isMountedRef.current = true;
@@ -374,19 +510,197 @@ export default function VideoPlayerScreen() {
     if (ok) setMarked(true);
   }, [courseId, videoId, token, marked, markVideoComplete]);
 
-  // Mark video complete only when the user actually finishes watching
+  // Auto-trigger completion when 99% progress is reached
+  useEffect(() => {
+    if (hasReached99 && !marked) {
+      markComplete();
+    }
+  }, [hasReached99, marked, markComplete]);
+
+  // Expo native player tracking
   React.useEffect(() => {
     if (!player || !useNativePlayer) return;
-    const sub = player.addListener('statusChange', (status: any) => {
-      if (status === 'readyToPlay') setLoading(false);
-      if (status === 'ended') markComplete();
-    });
-    return () => sub?.remove?.();
-  }, [player, useNativePlayer, markComplete]);
+
+    const interval = setInterval(() => {
+      try {
+        if (player.duration > 0 && player.currentTime > 0) {
+          lastKnownPositionRef.current = player.currentTime;
+          lastKnownDurationRef.current = player.duration;
+          const ratio = player.currentTime / player.duration;
+          setWatchProgressRatio((prev) => {
+            const next = Math.max(prev, ratio);
+            if (next >= 0.99) {
+              setHasReached99(true);
+            }
+            return next;
+          });
+        }
+      } catch (err) {}
+    }, 1000);
+
+    // expo-video v3 emits `statusChange` with a payload object { status, oldStatus, error }.
+    const onStatusChange = (payload: any) => {
+      const status = payload?.status ?? payload;
+      if (status === 'readyToPlay') {
+        setLoading(false);
+        // Autoplay can be ignored when play() is issued before the player is
+        // prepared/attached (Android). Start playback once the source is ready.
+        if (!hasAutoPlayedRef.current) {
+          hasAutoPlayedRef.current = true;
+          player.play();
+        }
+      } else if (status === 'error') {
+        setLoading(false);
+        setError(payload?.error?.message || 'Unable to play this video.');
+      }
+    };
+
+    const onPlayingChange = (payload: any) => {
+      const isPlaying = payload?.isPlaying ?? payload;
+      if (isPlaying) {
+        // Allow the next pause to save immediately.
+        lastSavedAtRef.current = 0;
+      } else {
+        void persistVideoPosition(true);
+      }
+    };
+
+    const onPlayToEnd = () => {
+      lastKnownPositionRef.current = player.duration || lastKnownPositionRef.current;
+      lastKnownDurationRef.current = player.duration || lastKnownDurationRef.current;
+      setWatchProgressRatio(1);
+      setHasReached99(true);
+      markComplete();
+    };
+
+    const sub = player.addListener('statusChange', onStatusChange);
+    const playingSub = player.addListener('playingChange', onPlayingChange);
+    const endSub = player.addListener('playToEnd', onPlayToEnd);
+
+    return () => {
+      clearInterval(interval);
+      sub?.remove?.();
+      playingSub?.remove?.();
+      endSub?.remove?.();
+    };
+  }, [player, useNativePlayer, markComplete, persistVideoPosition]);
+
+  // YouTube webview message handler
+  const handleWebViewMessage = (event: any) => {
+    try {
+      const data = JSON.parse(event.nativeEvent.data);
+      if (data.type === 'ready') {
+        setLoading(false);
+      } else if (data.type === 'timeUpdate') {
+        if (typeof data.currentTime === 'number' && !isNaN(data.currentTime)) {
+          lastKnownPositionRef.current = data.currentTime;
+        }
+        if (typeof data.duration === 'number' && !isNaN(data.duration)) {
+          lastKnownDurationRef.current = data.duration;
+        }
+        if (typeof data.ratio === 'number' && !isNaN(data.ratio)) {
+          setWatchProgressRatio((prev) => {
+            const next = Math.max(prev, data.ratio);
+            if (next >= 0.99) {
+              setHasReached99(true);
+            }
+            return next;
+          });
+        }
+      } else if (data.type === 'state') {
+        // YouTube state: 1 = playing, 2 = paused
+        if (data.state === 1) {
+          lastSavedAtRef.current = 0;
+        } else if (data.state === 2) {
+          void persistVideoPosition(true);
+        }
+      } else if (data.type === 'ended') {
+        lastKnownPositionRef.current = lastKnownDurationRef.current;
+        setWatchProgressRatio(1);
+        setHasReached99(true);
+        markComplete();
+      }
+    } catch (e) {}
+  };
+
+  const getYouTubeHtml = (id: string) => `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+      <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #000; overflow: hidden; height: 100vh; width: 100vw; }
+        #player { width: 100%; height: 100%; }
+      </style>
+    </head>
+    <body>
+      <div id="player"></div>
+      <script>
+        var tag = document.createElement('script');
+        tag.src = "https://www.youtube.com/iframe_api";
+        var firstScriptTag = document.getElementsByTagName('script')[0];
+        firstScriptTag.parentNode.insertBefore(tag, firstScriptTag);
+
+        var player;
+        function onYouTubeIframeAPIReady() {
+          player = new YT.Player('player', {
+            height: '100%',
+            width: '100%',
+            videoId: '${id}',
+            playerVars: { 'playsinline': 1, 'autoplay': 1, 'controls': 1, 'modestbranding': 1 },
+            events: {
+              'onReady': function() {
+                if (window.ReactNativeWebView) {
+                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ready' }));
+                }
+                setInterval(function() {
+                  if (player && player.getDuration && player.getCurrentTime) {
+                    var dur = player.getDuration();
+                    var cur = player.getCurrentTime();
+                    if (dur > 0) {
+                      window.ReactNativeWebView.postMessage(JSON.stringify({
+                        type: 'timeUpdate',
+                        currentTime: cur,
+                        duration: dur,
+                        ratio: cur / dur
+                      }));
+                    }
+                  }
+                }, 1000);
+              },
+              'onStateChange': function(event) {
+                if (window.ReactNativeWebView) {
+                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'state', state: event.data }));
+                }
+                if (event.data === 0 && window.ReactNativeWebView) {
+                  window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'ended' }));
+                }
+              }
+            }
+          });
+        }
+      </script>
+    </body>
+    </html>
+  `;
 
   const handleExternalPlay = async () => {
     if (!videoUrl) return;
     await WebBrowser.openBrowserAsync(videoUrl);
+  };
+
+  const handleMarkCompletePress = () => {
+    if (marked) return;
+    if (!hasReached99 && watchProgressRatio < 0.99) {
+      const currentPercent = Math.round(watchProgressRatio * 100);
+      Alert.alert(
+        'Watch Progress Required',
+        `Admin requires watching at least 99% of the video duration to mark it as complete.\n\nCurrent progress: ${currentPercent}%.`
+      );
+      return;
+    }
+    markComplete();
   };
 
   const handleAssignmentPress = (assignment: Assignment) => {
@@ -446,6 +760,41 @@ export default function VideoPlayerScreen() {
     Alert.alert('Removed', 'Downloaded video removed from this device.');
   };
 
+  if (!accessChecked) {
+    return (
+      <View style={styles.root}>
+        <StatusBar barStyle="light-content" backgroundColor="#000" />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+          <ActivityIndicator size="large" color="#fff" />
+          <Text style={{ color: '#fff', marginTop: 12 }}>Verifying access...</Text>
+        </View>
+      </View>
+    );
+  }
+
+  if (accessDenied) {
+    return (
+      <View style={styles.root}>
+        <StatusBar barStyle="light-content" backgroundColor="#000" />
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Ionicons name="lock-closed" size={48} color="#fff" />
+          <Text style={{ color: '#fff', fontSize: 18, fontWeight: '700', marginTop: 12, textAlign: 'center' }}>
+            Access Denied
+          </Text>
+          <Text style={{ color: '#D1D5DB', textAlign: 'center', marginTop: 8 }}>
+            Enroll in this course to watch this lesson.
+          </Text>
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={{ marginTop: 20, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 12, backgroundColor: courseColor }}
+          >
+            <Text style={{ color: '#fff', fontWeight: '700' }}>Go back</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.root}>
       <StatusBar barStyle="light-content" backgroundColor="#000" />
@@ -467,10 +816,11 @@ export default function VideoPlayerScreen() {
           <View style={styles.videoBox}>
             <WebView
               style={styles.videoView}
-              source={{ uri: `https://www.youtube.com/embed/${ytId}?playsinline=1` }}
+              source={{ html: getYouTubeHtml(ytId) }}
               allowsFullscreenVideo
               javaScriptEnabled
               scrollEnabled={false}
+              onMessage={handleWebViewMessage}
               onLoad={() => {
                 setLoading(false);
               }}
@@ -481,6 +831,8 @@ export default function VideoPlayerScreen() {
             <VideoView
               player={player}
               style={styles.videoView}
+              nativeControls
+              requiresLinearPlayback={false}
               allowsFullscreen
               allowsPictureInPicture
               onLayout={() => {
@@ -608,26 +960,38 @@ export default function VideoPlayerScreen() {
       )}
 
       {/* ── Mark complete ── */}
-      {token && !isFreePreview && (
+      {token && courseId && videoId && !isFreePreview && (
         <View style={styles.actionSection}>
           <TouchableOpacity
-            onPress={markComplete}
+            onPress={handleMarkCompletePress}
             style={[
               styles.markBtn,
               marked
                 ? { backgroundColor: '#10B981' }
-                : { backgroundColor: courseColor },
+                : (hasReached99 || watchProgressRatio >= 0.99)
+                  ? { backgroundColor: courseColor }
+                  : { backgroundColor: '#475569', opacity: 0.8 },
             ]}
             activeOpacity={0.85}
             disabled={marked}
           >
             <Ionicons
-              name={marked ? 'checkmark-circle' : 'checkmark-circle-outline'}
+              name={
+                marked
+                  ? 'checkmark-circle'
+                  : (hasReached99 || watchProgressRatio >= 0.99)
+                    ? 'checkmark-circle-outline'
+                    : 'lock-closed-outline'
+              }
               size={20}
               color={colors.surface}
             />
             <Text style={styles.markBtnText}>
-              {marked ? 'Completed ✓' : 'Mark as Complete'}
+              {marked
+                ? 'Completed ✓'
+                : (hasReached99 || watchProgressRatio >= 0.99)
+                  ? 'Mark as Complete'
+                  : `Watch 99% to Complete (${Math.round(watchProgressRatio * 100)}%)`}
             </Text>
           </TouchableOpacity>
         </View>

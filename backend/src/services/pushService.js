@@ -23,7 +23,10 @@ const EXPO_PUSH_URL = 'https://exp.host/--/api/v2/push/send';
 export const sendPushToUser = async (userId, payload) => {
   try {
     const tokens = await DeviceToken.find({ user: userId }).select('token').lean();
-    if (!tokens.length) return;
+    if (!tokens.length) {
+      console.warn(`[Push] No device tokens registered for user ${userId} — push skipped`);
+      return;
+    }
 
     const messages = tokens.map(({ token }) => buildMessage(token, payload));
     await sendToExpo(messages);
@@ -89,17 +92,33 @@ function buildMessage(expoPushToken, { title, body, data = {}, sound = 'default'
 }
 
 async function sendToExpo(messages) {
+  const headers = {
+    Accept: 'application/json',
+    'Accept-Encoding': 'gzip, deflate',
+    'Content-Type': 'application/json',
+  };
+  // Optional Expo access token (FCM/APNs credentials live in the Expo project;
+  // token here only raises rate limits / enables push receipts).
+  if (process.env.EXPO_ACCESS_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.EXPO_ACCESS_TOKEN}`;
+  }
   const res = await fetch(EXPO_PUSH_URL, {
     method: 'POST',
-    headers: {
-      Accept: 'application/json',
-      'Accept-Encoding': 'gzip, deflate',
-      'Content-Type': 'application/json',
-    },
+    headers,
     body: JSON.stringify(messages),
   });
 
-  const json = await res.json();
+  let json = null;
+  try {
+    json = await res.json();
+  } catch {
+    console.warn('⚠️  Push: non-JSON response from Expo push service');
+    return null;
+  }
+
+  if (!res.ok) {
+    console.warn(`⚠️  Push: Expo push service responded HTTP ${res.status}`);
+  }
 
   // Log any individual ticket errors without throwing — push failure shouldn't
   // crash the main business logic that called it.
@@ -107,13 +126,18 @@ async function sendToExpo(messages) {
     json.data.forEach((ticket, i) => {
       if (ticket.status === 'error') {
         console.warn(`⚠️  Push ticket[${i}] error:`, ticket.message, ticket.details);
-        // Clean up dead tokens automatically
-        if (ticket.details?.error === 'DeviceNotRegistered') {
+        // Only remove a token when the device itself is no longer registered.
+        // InvalidCredentials is a project-wide FCM/APNs credential problem, not
+        // a bad token — deleting on it would wipe every device on one hiccup.
+        const errCode = ticket.details?.error;
+        if (errCode === 'DeviceNotRegistered') {
           const badToken = messages[i]?.to;
           if (badToken) DeviceToken.deleteOne({ token: badToken }).catch(() => {});
         }
       }
     });
+  } else if (json?.errors) {
+    console.warn('⚠️  Push request errors:', json.errors);
   }
 
   return json;
