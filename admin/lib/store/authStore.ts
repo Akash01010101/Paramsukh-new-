@@ -3,12 +3,29 @@ import { persist } from 'zustand/middleware';
 import axios from 'axios';
 import { API_BASE_URL } from '@/lib/api/config';
 
+export type AdminOperation = 'view' | 'create' | 'edit' | 'delete';
+export type OperationPermissionsMap = Record<string, Partial<Record<AdminOperation, boolean>>>;
+
+const LEGACY_PERMISSION_MAP: Record<string, string[]> = {
+    manage_users: ['users', 'memberships', 'plans'],
+    manage_courses: ['courses'],
+    manage_events: ['events'],
+    manage_community: ['community'],
+    manage_shop: ['products', 'coupons'],
+    manage_orders: ['orders'],
+    manage_content: ['podcasts', 'blogs', 'bookings', 'counseling', 'support', 'notifications'],
+    manage_admins: ['settings'],
+    view_analytics: ['analytics', 'revenue'],
+};
+
 interface AdminUser {
     _id: string;
     name: string;
     email: string;
     role: 'super_admin' | 'admin';
+    roleLabel?: string;
     permissions: string[];
+    operationPermissions?: OperationPermissionsMap;
 }
 
 interface AuthState {
@@ -23,6 +40,7 @@ interface AuthState {
     refreshTokenIfNeeded: () => Promise<boolean>;
     logout: () => void;
     hasPermission: (permission: string) => boolean;
+    hasOperation: (moduleKey: string, operation?: AdminOperation) => boolean;
 }
 
 export type LoginResult = { ok: true } | { ok: false; message: string };
@@ -125,6 +143,31 @@ export const useAuthStore = create<AuthState>()(
                 if (!user) return false;
                 if (user.role === 'super_admin') return true;
                 return (user.permissions || []).includes(permission);
+            },
+
+            hasOperation: (moduleKey: string, operation: AdminOperation = 'view') => {
+                const { user } = get();
+                if (!user) return false;
+                if (user.role === 'super_admin') return true;
+                const opPerms = user.operationPermissions;
+                if (opPerms && typeof opPerms === 'object' && opPerms[moduleKey]) {
+                    const mod = opPerms[moduleKey];
+                    if (mod?.[operation] === true) return true;
+                    if (['view', 'create', 'edit', 'delete'].some((op) => typeof mod?.[op as AdminOperation] === 'boolean')) {
+                        return false;
+                    }
+                }
+                const legacy = user.permissions || [];
+                for (const p of legacy) {
+                    const mods = LEGACY_PERMISSION_MAP[p] || [];
+                    if (mods.includes(moduleKey)) {
+                        if (moduleKey === 'analytics' || moduleKey === 'revenue') {
+                            return operation === 'view';
+                        }
+                        return true;
+                    }
+                }
+                return false;
             },
         }),
         { name: 'admin-auth-storage' }

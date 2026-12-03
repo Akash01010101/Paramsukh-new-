@@ -6,6 +6,7 @@ import toast from 'react-hot-toast';
 import { Search, Plus, Edit, Trash2, FileText, Calendar, User } from 'lucide-react';
 import Image from 'next/image';
 import BlogModal from '@/components/BlogModal';
+import { useAuthStore } from '@/lib/store/authStore';
 
 interface Blog {
     _id: string;
@@ -17,6 +18,10 @@ interface Blog {
 }
 
 export default function BlogsPage() {
+    const hasOperation = useAuthStore((s) => s.hasOperation);
+    const canCreate = hasOperation('blogs', 'create');
+    const canEdit = hasOperation('blogs', 'edit');
+    const canDelete = hasOperation('blogs', 'delete');
     const [blogs, setBlogs] = useState<Blog[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -101,13 +106,15 @@ export default function BlogsPage() {
                     <h1 className="text-3xl font-bold text-gray-800">Blogs Management</h1>
                     <p className="text-gray-500 mt-1">Write and publish articles for the home tab</p>
                 </div>
-                <button
-                    onClick={handleCreate}
-                    className="flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition duration-200 font-medium shadow-md"
-                >
-                    <Plus className="w-5 h-5" />
-                    <span>Create Blog Post</span>
-                </button>
+                {canCreate && (
+                    <button
+                        onClick={handleCreate}
+                        className="flex items-center gap-2 px-6 py-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition duration-200 font-medium shadow-md"
+                    >
+                        <Plus className="w-5 h-5" />
+                        <span>Create Blog Post</span>
+                    </button>
+                )}
             </div>
 
             {/* Search Bar */}
@@ -180,25 +187,29 @@ export default function BlogsPage() {
                             {/* Actions */}
                             <div className="p-5 pt-0">
                                 <div className="flex items-center justify-end gap-2 border-t border-gray-50 pt-4">
-                                    <button
-                                        onClick={() => handleEdit(blog)}
-                                        className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
-                                        title="Edit"
-                                    >
-                                        <Edit className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(blog._id)}
-                                        disabled={deleting === blog._id}
-                                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"
-                                        title="Delete"
-                                    >
-                                        {deleting === blog._id ? (
-                                            <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
-                                        ) : (
-                                            <Trash2 className="w-4 h-4" />
-                                        )}
-                                    </button>
+                                    {canEdit && (
+                                        <button
+                                            onClick={() => handleEdit(blog)}
+                                            className="p-2 text-blue-600 hover:bg-blue-50 rounded-lg transition-colors border border-transparent hover:border-blue-100"
+                                            title="Edit"
+                                        >
+                                            <Edit className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                    {canDelete && (
+                                        <button
+                                            onClick={() => handleDelete(blog._id)}
+                                            disabled={deleting === blog._id}
+                                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition-colors border border-transparent hover:border-red-100"
+                                            title="Delete"
+                                        >
+                                            {deleting === blog._id ? (
+                                                <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                                            ) : (
+                                                <Trash2 className="w-4 h-4" />
+                                            )}
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         </div>

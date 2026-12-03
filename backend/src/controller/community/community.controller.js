@@ -61,7 +61,7 @@ const enrollUserInGroup = async (groupId, userId) => {
   // Atomic upsert — prevents race conditions on concurrent enrollment
   const result = await GroupMember.findOneAndUpdate(
     { groupId, userId },
-    { $setOnInsert: { groupId, userId, role: 'member', isActive: true }, $set: { isActive: true } },
+    { $setOnInsert: { groupId, userId, role: 'member' }, $set: { isActive: true } },
     { upsert: true, new: true, rawResult: true }
   );
 
@@ -190,7 +190,15 @@ export const getMyGroups = async (req, res) => {
         });
       }
 
-      const planParentGroup = await Group.findOne({ groupType: 'plan', planSlug, isActive: true }).lean();
+      let planParentGroup = await Group.findOne({ groupType: 'plan', planSlug, isActive: true }).lean();
+      if (!planParentGroup) {
+        await syncUserCommunityMembershipsByPlan({
+          userId,
+          planSlug,
+          membershipActive: true,
+        });
+        planParentGroup = await Group.findOne({ groupType: 'plan', planSlug, isActive: true }).lean();
+      }
       const categorySubgroups = await Group.find({
         groupType: 'category',
         planSlug,
@@ -224,19 +232,13 @@ export const getMyGroups = async (req, res) => {
           };
         };
 
-        allPlanGroups.push({
-          ...formatGroupLocal(planParentGroup || {
-            _id: null,
-            name: `${formatPlanLabel(planSlug)} Community`,
-            description: `Community for ${formatPlanLabel(planSlug)} plan members`,
-            memberCount: 0,
-            groupType: 'plan',
-            planSlug,
-            category: null,
-            parentGroupId: null,
-          }),
-          subgroups: categorySubgroups.map(formatGroupLocal),
-        });
+        const primaryParent = planParentGroup || categorySubgroups[0];
+        if (primaryParent?._id) {
+          allPlanGroups.push({
+            ...formatGroupLocal(primaryParent),
+            subgroups: categorySubgroups.filter((g) => String(g._id) !== String(primaryParent._id)).map(formatGroupLocal),
+          });
+        }
       }
     }
 

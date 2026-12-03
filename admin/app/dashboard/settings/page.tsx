@@ -271,12 +271,30 @@ export default function SettingsPage() {
                                         <td className="px-6 py-4 whitespace-nowrap">
                                             <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium ${admin.role === 'super_admin' ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}>
                                                 <Shield className="w-3.5 h-3.5" />
-                                                {admin.role === 'super_admin' ? 'Super Admin' : 'Admin'}
+                                                {admin.role === 'super_admin' ? 'Super Admin' : (admin.roleLabel || 'Admin')}
                                             </span>
                                         </td>
                                         <td className="px-6 py-4">
                                             {admin.role === 'super_admin' ? (
                                                 <span className="text-xs text-gray-500">All access</span>
+                                            ) : admin.operationPermissions && Object.keys(admin.operationPermissions).length > 0 ? (
+                                                <div className="flex flex-wrap gap-1 max-w-md">
+                                                    {Object.entries(admin.operationPermissions)
+                                                        .filter(([, ops]) => ops && (ops.view || ops.create || ops.edit || ops.delete))
+                                                        .map(([modKey, ops]) => {
+                                                            const flags = [
+                                                                ops?.view ? 'V' : '',
+                                                                ops?.create ? 'C' : '',
+                                                                ops?.edit ? 'E' : '',
+                                                                ops?.delete ? 'D' : '',
+                                                            ].filter(Boolean).join('');
+                                                            return (
+                                                                <span key={modKey} className="px-2 py-0.5 bg-gray-100 text-gray-700 rounded text-xs">
+                                                                    {modKey} ({flags})
+                                                                </span>
+                                                            );
+                                                        })}
+                                                </div>
                                             ) : admin.permissions?.length ? (
                                                 <div className="flex flex-wrap gap-1">
                                                     {(admin.permissions as string[]).map((p) => (

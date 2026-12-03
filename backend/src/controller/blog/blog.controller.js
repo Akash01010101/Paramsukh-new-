@@ -1,14 +1,33 @@
 import Blog from '../../models/blog.models.js';
+import { hasAnyRequiredMembership } from '../../services/entitlement.service.js';
 
 // Get all blogs (newest first)
 export const getAllBlogs = async (req, res) => {
     try {
-        const blogs = await Blog.find().sort({ createdAt: -1 });
+        const blogs = await Blog.find()
+            .populate('requiredMemberships', 'title slug')
+            .sort({ createdAt: -1 });
+
+        const userId = req.user?._id;
+        const enriched = await Promise.all(
+            blogs.map(async (b) => {
+                const obj = b.toObject();
+                let isLocked = false;
+                if (obj.accessType === 'membership' && (obj.requiredMemberships || []).length > 0) {
+                    const check = await hasAnyRequiredMembership(userId, obj.requiredMemberships);
+                    isLocked = !check.hasAccess;
+                }
+                if (isLocked) {
+                    obj.content = obj.content ? `${obj.content.slice(0, 140)}...` : '';
+                }
+                return { ...obj, isLocked };
+            })
+        );
 
         res.status(200).json({
             success: true,
-            count: blogs.length,
-            data: { blogs },
+            count: enriched.length,
+            data: { blogs: enriched },
         });
     } catch (error) {
         console.error('Get All Blogs Error:', error);
@@ -23,7 +42,8 @@ export const getAllBlogs = async (req, res) => {
 // Get single blog details
 export const getBlogDetails = async (req, res) => {
     try {
-        const blog = await Blog.findById(req.params.id);
+        const blog = await Blog.findById(req.params.id)
+            .populate('requiredMemberships', 'title slug');
 
         if (!blog) {
             return res.status(404).json({
@@ -32,9 +52,19 @@ export const getBlogDetails = async (req, res) => {
             });
         }
 
+        const obj = blog.toObject();
+        let isLocked = false;
+        if (obj.accessType === 'membership' && (obj.requiredMemberships || []).length > 0) {
+            const check = await hasAnyRequiredMembership(req.user?._id, obj.requiredMemberships);
+            isLocked = !check.hasAccess;
+        }
+        if (isLocked) {
+            obj.content = obj.content ? `${obj.content.slice(0, 180)}...` : '';
+        }
+
         res.status(200).json({
             success: true,
-            data: { blog },
+            data: { blog: { ...obj, isLocked } },
         });
     } catch (error) {
         console.error('Get Blog Details Error:', error);
@@ -49,7 +79,7 @@ export const getBlogDetails = async (req, res) => {
 // Create a new blog (admin only)
 export const createBlog = async (req, res) => {
     try {
-        const { title, content, imageUrl, author } = req.body;
+        const { title, content, imageUrl, author, accessType, requiredMemberships } = req.body;
 
         if (!title || !content) {
             return res.status(400).json({
@@ -58,11 +88,25 @@ export const createBlog = async (req, res) => {
             });
         }
 
+        const resolvedAccessType = accessType === 'membership' ? 'membership' : 'free';
+        const resolvedMemberships = resolvedAccessType === 'membership' && Array.isArray(requiredMemberships)
+            ? requiredMemberships
+            : [];
+
+        if (resolvedAccessType === 'membership' && resolvedMemberships.length === 0) {
+            return res.status(400).json({
+                success: false,
+                message: 'At least one membership plan must be selected',
+            });
+        }
+
         const blog = await Blog.create({
             title,
             content,
             imageUrl,
             author: author || 'Admin',
+            accessType: resolvedAccessType,
+            requiredMemberships: resolvedMemberships,
         });
 
         res.status(201).json({
@@ -82,7 +126,7 @@ export const createBlog = async (req, res) => {
 // Update a blog (admin only)
 export const updateBlog = async (req, res) => {
     try {
-        const { title, content, imageUrl, author } = req.body;
+        const { title, content, imageUrl, author, accessType, requiredMemberships } = req.body;
 
         let blog = await Blog.findById(req.params.id);
 
@@ -93,9 +137,30 @@ export const updateBlog = async (req, res) => {
             });
         }
 
+        const resolvedAccessType = accessType !== undefined
+            ? (accessType === 'membership' ? 'membership' : 'free')
+            : blog.accessType;
+        const resolvedMemberships = resolvedAccessType === 'membership'
+            ? (Array.isArray(requiredMemberships) ? requiredMemberships : blog.requiredMemberships)
+            : [];
+
+        if (resolvedAccessType === 'membership' && (!resolvedMemberships || resolvedMemberships.length === 0)) {
+            return res.status(400).json({
+                success: false,
+                message: 'At least one membership plan must be selected',
+            });
+        }
+
         blog = await Blog.findByIdAndUpdate(
             req.params.id,
-            { title, content, imageUrl, author },
+            {
+                title,
+                content,
+                imageUrl,
+                author,
+                accessType: resolvedAccessType,
+                requiredMemberships: resolvedMemberships,
+            },
             { new: true, runValidators: true }
         );
 

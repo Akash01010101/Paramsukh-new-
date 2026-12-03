@@ -27,8 +27,8 @@ import {
   createEventRegistrationLink,
   confirmEventPaymentByLink
 } from '../../controller/events/eventRegistration.controller.js';
-import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { protectedRoutes, optionalUserAuth } from '../../middleware/protectedRoutes.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { validateCreateEvent } from '../../middleware/validators.js';
 
 const router = express.Router();
@@ -39,24 +39,24 @@ const router = express.Router();
 
 // Create new event
 // POST /api/events/create
-router.post('/create', adminAuth, validateCreateEvent, createEvent);
+router.post('/create', adminAuth, requireAdminOperation('events', 'create'), validateCreateEvent, createEvent);
 
 // Get all events with filters
 // GET /api/events/all
 // Query params: status, category, isPaid, locationType, search, page, limit, sortBy, sortOrder
-router.get('/all', getAllEvents);
+router.get('/all', optionalUserAuth, getAllEvents);
 
 // Get upcoming events (convenience endpoint)
 // GET /api/events/upcoming
-router.get('/upcoming', getUpcomingEvents);
+router.get('/upcoming', optionalUserAuth, getUpcomingEvents);
 
 // Get past events (convenience endpoint)
 // GET /api/events/past
-router.get('/past', getPastEvents);
+router.get('/past', optionalUserAuth, getPastEvents);
 
 // Get event by slug (must be before /:id to avoid conflicts)
 // GET /api/events/slug/:slug
-router.get('/slug/:slug', getEventBySlug);
+router.get('/slug/:slug', optionalUserAuth, getEventBySlug);
 
 // Get user's event registrations (must be before /:id)
 // GET /api/events/my-registrations
@@ -64,15 +64,15 @@ router.get('/my-registrations', protectedRoutes, getMyRegistrations);
 
 // Get event by ID
 // GET /api/events/:id
-router.get('/:id', getEventById);
+router.get('/:id', optionalUserAuth, getEventById);
 
 // Update event
 // PUT /api/events/:id
-router.put('/:id', adminAuth, updateEvent);
+router.put('/:id', adminAuth, requireAdminOperation('events', 'edit'), updateEvent);
 
 // Delete event
 // DELETE /api/events/:id
-router.delete('/:id', adminAuth, deleteEvent);
+router.delete('/:id', adminAuth, requireAdminOperation('events', 'delete'), deleteEvent);
 
 // ========================================
 // Event Actions

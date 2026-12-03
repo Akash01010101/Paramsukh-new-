@@ -12,13 +12,13 @@ export default function BlogDetailScreen() {
   const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: 'colors.background',
+    backgroundColor: colors.background,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'colors.background',
+    backgroundColor: colors.background,
     padding: 20,
   },
   errorText: {
@@ -34,7 +34,7 @@ export default function BlogDetailScreen() {
     borderRadius: 12,
   },
   backButtonTextInline: {
-    color: 'colors.surface',
+    color: colors.surface,
     fontWeight: '700',
     fontSize: 15,
   },
@@ -241,6 +241,43 @@ export default function BlogDetailScreen() {
 
           {/* Body Content */}
           <Text style={styles.content}>{currentBlog.content}</Text>
+
+          {currentBlog.isLocked && (
+            <View
+              style={{
+                marginTop: 24,
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1,
+                borderColor: '#FDE68A',
+                borderRadius: 16,
+                padding: 18,
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <Ionicons name="lock-closed" size={28} color="#D97706" />
+              <Text style={{ fontSize: 16, fontWeight: '700', color: '#92400E', textAlign: 'center' }}>
+                Members-Only Article
+              </Text>
+              <Text style={{ fontSize: 13, color: '#78350F', textAlign: 'center', lineHeight: 19 }}>
+                Upgrade your membership plan to read the full article.
+              </Text>
+              <TouchableOpacity
+                onPress={() => router.push('/(home)/my-membership')}
+                style={{
+                  marginTop: 4,
+                  backgroundColor: '#F1842D',
+                  paddingHorizontal: 22,
+                  paddingVertical: 11,
+                  borderRadius: 12,
+                }}
+              >
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                  Upgrade Membership
+                </Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
       </ScrollView>
     </View>

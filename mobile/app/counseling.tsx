@@ -79,13 +79,16 @@ export default function CounselingScreen() {
   const handleContinue = () => {
     if (selectedType) {
       const selected = counselingTypes.find(t => t.id === selectedType);
-      
+      if (selected?.isLocked) {
+        router.push('/(home)/my-membership');
+        return;
+      }
       router.push({ pathname: '/book-counseling', params: { id: selected?.id } });
     }
   };
 
   return (
-    <SafeAreaView style={{ flex: 1, backgroundColor: 'colors.background' }}>
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
       {/* Premium Header */}
       <View className="flex-row items-center justify-between px-5 py-4 bg-white shadow-sm z-10">
         <TouchableOpacity onPress={() => { if (router.canGoBack()) router.back(); }} className="w-10 h-10 items-center justify-center bg-gray-50 rounded-full">
@@ -152,7 +155,7 @@ export default function CounselingScreen() {
                   className="mt-4 flex-row items-center justify-center gap-2 py-3 rounded-2xl"
                   style={{ backgroundColor: '#16A34A' }}
                 >
-                  <Ionicons name="videocam" size={18} color="colors.surface" />
+                  <Ionicons name="videocam" size={18} color={colors.surface} />
                   <Text className="text-sm font-bold text-white">Join Meeting</Text>
                 </TouchableOpacity>
               ) : (
@@ -188,7 +191,7 @@ export default function CounselingScreen() {
                         isSelected ? 'border-2' : 'border border-gray-100'
                       }`}
                       style={{
-                        borderColor: isSelected ? (type.color || '#F1842D') : 'colors.surfaceSecondary',
+                        borderColor: isSelected ? (type.color || '#F1842D') : colors.surfaceSecondary,
                         shadowColor: '#000', shadowOffset: { width:0, height: 2 }, shadowOpacity: 0.05, shadowRadius: 8, elevation: 2
                       }}
                     >
@@ -197,7 +200,7 @@ export default function CounselingScreen() {
                           className="w-14 h-14 rounded-2xl items-center justify-center"
                           style={{ backgroundColor: type.color || '#F1842D' }}
                         >
-                          <Ionicons name={type.icon as any} size={24} color="colors.surface" />
+                          <Ionicons name={type.icon as any} size={24} color={colors.surface} />
                         </View>
 
                         <View className="flex-1">
@@ -208,19 +211,25 @@ export default function CounselingScreen() {
                                 className="w-6 h-6 rounded-full items-center justify-center"
                                 style={{ backgroundColor: type.color || '#F1842D' }}
                               >
-                                <Ionicons name="checkmark" size={14} color="colors.surface" />
+                                <Ionicons name="checkmark" size={14} color={colors.surface} />
                               </View>
                             )}
                           </View>
                           
                           <View className="flex-row flex-wrap gap-2 mb-2">
-                            {type.isFree ? (
+                            {type.accessType === 'membership' ? (
+                              <View className={`px-2 py-1 rounded border ${type.isLocked ? 'bg-amber-50 border-amber-200' : 'bg-emerald-50 border-emerald-200'}`}>
+                                <Text className={`text-[10px] font-bold tracking-wider ${type.isLocked ? 'text-amber-700' : 'text-emerald-700'}`}>
+                                  {type.isLocked ? 'MEMBERSHIP REQUIRED' : 'INCLUDED IN PLAN'}
+                                </Text>
+                              </View>
+                            ) : type.isFree ? (
                               <View className="bg-green-50 px-2 py-1 rounded border border-green-100">
                                 <Text className="text-[10px] font-bold text-green-700 tracking-wider">FREE</Text>
                               </View>
                             ) : (
                               <View className="bg-orange-50 px-2 py-1 rounded border border-orange-100">
-                                <Text className="text-[10px] font-bold text-orange-700 tracking-wider">PREMIUM</Text>
+                                <Text className="text-[10px] font-bold text-orange-700 tracking-wider">PREMIUM{type.price ? ` · ₹${type.price}` : ''}</Text>
                               </View>
                             )}
                           </View>
@@ -283,11 +292,15 @@ export default function CounselingScreen() {
             activeOpacity={0.8}
             className="flex-row items-center justify-center gap-2 py-4 rounded-2xl shadow-sm"
             style={{
-              backgroundColor: counselingTypes.find(t => t.id === selectedType)?.color || '#F1842D'
+              backgroundColor: counselingTypes.find(t => t.id === selectedType)?.isLocked
+                ? '#F59E0B'
+                : counselingTypes.find(t => t.id === selectedType)?.color || '#F1842D'
             }}
           >
-            <Text className="text-base font-bold text-white">Continue to Booking</Text>
-            <Ionicons name="arrow-forward" size={18} color="colors.surface" />
+            <Text className="text-base font-bold text-white">
+              {counselingTypes.find(t => t.id === selectedType)?.isLocked ? 'Upgrade Membership to Book' : 'Continue to Booking'}
+            </Text>
+            <Ionicons name="arrow-forward" size={18} color={colors.surface} />
           </TouchableOpacity>
         </View>
       )}

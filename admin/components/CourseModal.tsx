@@ -17,14 +17,19 @@ interface Course {
     _id?: string;
     title: string;
     description: string;
+    shortDescription?: string;
     color: string;
     thumbnailUrl: string;
     bannerUrl: string;
-    duration: number;
+    introVideoUrl?: string;
+    duration: number | string;
     category?: string;
     tags: string[];
     status: string;
     includedInPlans?: string[];
+    allowIndividualPurchase?: boolean;
+    price?: number;
+    currencyCode?: string;
     strictVideoOrder?: boolean;
 }
 
@@ -37,21 +42,28 @@ interface CourseModalProps {
 }
 
 export default function CourseModal({ isOpen, onClose, course, onSuccess }: CourseModalProps) {
-    const [formData, setFormData] = useState<any>({ // Temporarily any to avoid strict type mismatch during refactor if needed, or update interface properly
+    const [formData, setFormData] = useState<any>({
         title: '',
         description: '',
+        shortDescription: '',
         color: '#000000',
         thumbnailUrl: '',
         bannerUrl: '',
-        duration: '', // Changed to string for input
-        category: '', // Added category
+        introVideoUrl: '',
+        duration: '',
+        category: '',
         tags: [],
         status: 'draft',
         includedInPlans: [],
+        allowIndividualPurchase: false,
+        price: 0,
+        currencyCode: 'INR',
+        isFreeCourse: false,
         strictVideoOrder: false
     });
     const [tagsInput, setTagsInput] = useState('');
     const [loading, setLoading] = useState(false);
+    const [uploadingIntro, setUploadingIntro] = useState(false);
     const submitLockRef = useRef(false);
     const [membershipPlans, setMembershipPlans] = useState<MembershipPlan[]>([]);
     const [loadingPlans, setLoadingPlans] = useState(true);
@@ -76,10 +88,18 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
 
     useEffect(() => {
         if (course) {
+            const plans = (course as any).includedInPlans || [];
+            const allowBuy = Boolean((course as any).allowIndividualPurchase);
             setFormData({
                 ...course,
+                shortDescription: (course as any).shortDescription || '',
+                introVideoUrl: (course as any).introVideoUrl || '',
                 category: (course as any).category || '',
-                includedInPlans: (course as any).includedInPlans || [],
+                includedInPlans: plans,
+                allowIndividualPurchase: allowBuy,
+                price: Number((course as any).price || 0),
+                currencyCode: (course as any).currencyCode || 'INR',
+                isFreeCourse: plans.length === 0 && !allowBuy,
                 strictVideoOrder: (course as any).strictVideoOrder || false
             });
             setTagsInput(course.tags ? course.tags.join(', ') : '');
@@ -87,14 +107,20 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
             setFormData({
                 title: '',
                 description: '',
+                shortDescription: '',
                 color: '#000000',
                 thumbnailUrl: '',
                 bannerUrl: '',
+                introVideoUrl: '',
                 duration: '',
                 category: '',
                 tags: [],
                 status: 'draft',
                 includedInPlans: [],
+                allowIndividualPurchase: false,
+                price: 0,
+                currencyCode: 'INR',
+                isFreeCourse: false,
                 strictVideoOrder: false
             });
             setTagsInput('');
@@ -115,10 +141,19 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
         try {
             const selectedPlanSlugs = formData.includedInPlans || [];
             const isFreeCourse = formData.isFreeCourse === true;
+            const allowIndividualPurchase = !isFreeCourse && formData.allowIndividualPurchase === true;
+            const coursePrice = allowIndividualPurchase ? Number(formData.price || 0) : 0;
 
-            if (!isFreeCourse && selectedPlanSlugs.length === 0) {
-                toast.error('Select at least one membership plan, or mark the course as free.');
+            if (!isFreeCourse && selectedPlanSlugs.length === 0 && !allowIndividualPurchase) {
+                toast.error('Select at least one membership plan, enable standalone purchase, or mark the course as free.');
                 setLoading(false);
+                submitLockRef.current = false;
+                return;
+            }
+            if (allowIndividualPurchase && coursePrice <= 0) {
+                toast.error('Enter a valid price greater than 0 for standalone course purchase.');
+                setLoading(false);
+                submitLockRef.current = false;
                 return;
             }
 
@@ -126,6 +161,7 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
             if (!normalizedCategory) {
                 toast.error('Category is required.');
                 setLoading(false);
+                submitLockRef.current = false;
                 return;
             }
 
@@ -133,6 +169,9 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                 ...formData,
                 category: normalizedCategory,
                 includedInPlans: isFreeCourse ? [] : selectedPlanSlugs,
+                allowIndividualPurchase,
+                price: coursePrice,
+                introVideoUrl: formData.introVideoUrl?.trim() || null,
                 tags: tagsInput.split(',').map(tag => tag.trim()).filter(tag => tag !== '')
             };
 
@@ -198,6 +237,29 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
         } catch (error: any) {
             console.error('Upload error:', error);
             toast.error(error.response?.data?.message || 'Upload failed', { id: toastId });
+        }
+    };
+
+    const handleIntroVideoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        e.target.value = '';
+        const uploadData = new FormData();
+        uploadData.append('video', file);
+        setUploadingIntro(true);
+        const toastId = toast.loading('Uploading intro video...');
+        try {
+            const res = await apiClient.post('/api/upload/video', uploadData, { timeout: 30 * 60 * 1000 });
+            if (res.data?.success && res.data?.data?.url) {
+                setFormData((prev: any) => ({ ...prev, introVideoUrl: res.data.data.url }));
+                toast.success('Intro video uploaded!', { id: toastId });
+            } else {
+                toast.error('Upload failed', { id: toastId });
+            }
+        } catch (err: any) {
+            toast.error(err.response?.data?.message || 'Intro video upload failed', { id: toastId });
+        } finally {
+            setUploadingIntro(false);
         }
     };
 
@@ -366,36 +428,106 @@ export default function CourseModal({ isOpen, onClose, course, onSuccess }: Cour
                         </div>
 
                         {!formData.isFreeCourse && (
-                            <>
-                                <label className="block text-sm font-medium text-secondary mb-2">
-                                    Restricted Plan Access (Auto-Enroll)
-                                </label>
-                                {loadingPlans ? (
-                                    <p className="text-sm text-gray-500">Loading plans...</p>
-                                ) : membershipPlans.length === 0 ? (
-                                    <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 p-4 rounded-lg text-sm">
-                                        No plans exist. Please ask the admin to create a membership plan first.
-                                    </div>
-                                ) : (
-                                    <div className="flex flex-wrap gap-4">
-                                        {membershipPlans.map((plan) => (
-                                            <label key={plan._id} className="flex items-center space-x-2 cursor-pointer">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={(formData.includedInPlans || []).includes(plan.slug)}
-                                                    onChange={() => handlePlanChange(plan.slug)}
-                                                    className="w-5 h-5 rounded border-gray-300 text-primary focus:ring-primary"
-                                                />
-                                                <span className="capitalize text-black">{plan.title}</span>
+                            <div className="space-y-4">
+                                {/* Standalone Individual Purchase */}
+                                <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg space-y-3">
+                                    <label className="flex items-center gap-2.5 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={formData.allowIndividualPurchase === true}
+                                            onChange={(e) => setFormData((prev: any) => ({ ...prev, allowIndividualPurchase: e.target.checked }))}
+                                            className="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                                        />
+                                        <div>
+                                            <span className="text-sm font-semibold text-blue-900">
+                                                Allow Individual Purchase (Without Membership)
+                                            </span>
+                                            <p className="text-xs text-blue-700">
+                                                Users can buy just this course directly via Razorpay, even without an active membership.
+                                            </p>
+                                        </div>
+                                    </label>
+                                    {formData.allowIndividualPurchase && (
+                                        <div>
+                                            <label className="block text-xs font-semibold text-blue-900 mb-1">
+                                                Course Price (₹ INR) *
                                             </label>
-                                        ))}
-                                    </div>
-                                )}
-                                <p className="text-xs text-gray-500 mt-1">
-                                    Users on these plans will be automatically enrolled in this course upon purchase.
-                                </p>
-                            </>
+                                            <input
+                                                type="number"
+                                                min="1"
+                                                value={formData.price || ''}
+                                                onChange={(e) => setFormData((prev: any) => ({ ...prev, price: Number(e.target.value) || 0 }))}
+                                                className="w-full px-3 py-2 border border-blue-300 rounded-lg bg-white text-black text-sm"
+                                                placeholder="e.g. 499"
+                                            />
+                                        </div>
+                                    )}
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-medium text-secondary mb-2">
+                                        Included in Membership Plans (Optional if standalone purchase enabled)
+                                    </label>
+                                    {loadingPlans ? (
+                                        <p className="text-sm text-gray-500">Loading plans...</p>
+                                    ) : membershipPlans.length === 0 ? (
+                                        <div className="bg-yellow-50 border border-yellow-200 text-yellow-800 p-4 rounded-lg text-sm">
+                                            No plans exist. Please ask the admin to create a membership plan first.
+                                        </div>
+                                    ) : (
+                                        <div className="flex flex-wrap gap-4">
+                                            {membershipPlans.map((plan) => (
+                                                <label key={plan._id} className="flex items-center space-x-2 cursor-pointer">
+                                                    <input
+                                                        type="checkbox"
+                                                        checked={(formData.includedInPlans || []).includes(plan.slug)}
+                                                        onChange={() => handlePlanChange(plan.slug)}
+                                                        className="w-5 h-5 rounded border-gray-300 text-primary focus:ring-primary"
+                                                    />
+                                                    <span className="capitalize text-black">{plan.title}</span>
+                                                </label>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Users on these plans can unlock this course via their membership (in addition to or instead of standalone purchase).
+                                    </p>
+                                </div>
+                            </div>
                         )}
+                    </div>
+
+                    {/* Free Introduction Video */}
+                    <div>
+                        <label className="block text-sm font-medium text-secondary mb-2">
+                            Free Course Intro Video (Watchable before purchasing)
+                        </label>
+                        <div className="flex gap-3 items-center">
+                            <input
+                                type="url"
+                                name="introVideoUrl"
+                                value={formData.introVideoUrl || ''}
+                                onChange={handleChange}
+                                className="flex-1 px-4 py-3 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent outline-none text-sm text-black"
+                                placeholder="YouTube or MP4 intro video URL (optional)"
+                            />
+                            <div className="relative">
+                                <input
+                                    type="file"
+                                    accept="video/*"
+                                    onChange={handleIntroVideoUpload}
+                                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+                                    disabled={uploadingIntro || loading}
+                                />
+                                <button
+                                    type="button"
+                                    disabled={uploadingIntro}
+                                    className="px-4 py-3 bg-gray-100 hover:bg-gray-200 text-secondary rounded-lg border border-gray-300 text-sm font-medium transition whitespace-nowrap"
+                                >
+                                    {uploadingIntro ? 'Uploading...' : 'Upload Intro'}
+                                </button>
+                            </div>
+                        </div>
                     </div>
 
                     {/* Tags */}

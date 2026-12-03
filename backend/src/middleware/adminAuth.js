@@ -65,3 +65,25 @@ export const adminAuth = async (req, res, next) => {
     });
   }
 };
+
+/**
+ * Require granular module + operation permission when authenticated as an Admin JWT.
+ * Requests authenticated via shared X-Admin-API-Key (service/script calls) are permitted.
+ */
+export const requireAdminOperation = (moduleKey, operation = 'view') => {
+  return (req, res, next) => {
+    if (!req.admin) {
+      return next();
+    }
+    if (req.admin.role === 'super_admin') {
+      return next();
+    }
+    if (typeof req.admin.hasOperationPermission === 'function' && req.admin.hasOperationPermission(moduleKey, operation)) {
+      return next();
+    }
+    return res.status(403).json({
+      success: false,
+      message: `Access denied: missing ${operation} permission for ${moduleKey}`
+    });
+  };
+};

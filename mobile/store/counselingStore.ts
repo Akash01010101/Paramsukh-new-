@@ -13,6 +13,9 @@ interface CounselorType {
     duration: string;
     isFree?: boolean;
     price?: number;
+    accessType?: 'free' | 'membership' | 'paid';
+    requiredMemberships?: string[];
+    isLocked?: boolean;
 }
 
 interface UserBooking {
@@ -75,6 +78,9 @@ export const useCounselingStore = create<CounselingState>((set) => ({
                     duration: s.duration, // Ensure string or format it
                     price: s.price,
                     isFree: s.isFree,
+                    accessType: s.accessType || (s.isFree ? 'free' : 'paid'),
+                    requiredMemberships: s.requiredMemberships || [],
+                    isLocked: Boolean(s.isLocked),
                 })) ?? [];
                 set({ counselingTypes: types, isLoading: false });
             } else {

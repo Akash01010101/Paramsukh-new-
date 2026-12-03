@@ -19,6 +19,15 @@ const blogSchema = new mongoose.Schema({
         default: 'Admin',
         trim: true,
     },
+    accessType: {
+        type: String,
+        enum: ['free', 'membership'],
+        default: 'free',
+    },
+    requiredMemberships: [{
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'MembershipPlan',
+    }],
     createdAt: {
         type: Date,
         default: Date.now,

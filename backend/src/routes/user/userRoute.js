@@ -37,7 +37,7 @@ import {
   getUserImportTemplate,
 } from '../../controller/user/import.controller.js';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { uploadLimiter } from '../../middleware/rateLimiter.js';
 import { uploadSingleSpreadsheet, handleMulterError } from '../../middleware/uploadMiddleware.js';
 
@@ -74,19 +74,19 @@ router.delete('/account', protectedRoutes, deleteAccount);
 // Must define specific paths BEFORE parameterized /:id
 // ========================================
 
-router.get('/all', adminAuth, getAllUsers);
-router.post('/create', adminAuth, createUserAdmin);
-router.get('/import/template', adminAuth, getUserImportTemplate);
-router.post('/import/preview', adminAuth, uploadLimiter, uploadSingleSpreadsheet, handleMulterError, previewUserImport);
-router.post('/import/commit', adminAuth, commitUserImport);
+router.get('/all', adminAuth, requireAdminOperation('users', 'view'), getAllUsers);
+router.post('/create', adminAuth, requireAdminOperation('users', 'create'), createUserAdmin);
+router.get('/import/template', adminAuth, requireAdminOperation('users', 'view'), getUserImportTemplate);
+router.post('/import/preview', adminAuth, requireAdminOperation('users', 'create'), uploadLimiter, uploadSingleSpreadsheet, handleMulterError, previewUserImport);
+router.post('/import/commit', adminAuth, requireAdminOperation('users', 'create'), commitUserImport);
 
 // Admin parameterized routes (must be after specific user paths)
-router.get('/:id', adminAuth, getUserById);
-router.patch('/:id', adminAuth, updateUserAdmin);
-router.delete('/:id', adminAuth, deleteUserAdmin);
-router.patch('/:id/membership', adminAuth, updateUserMembership);
-router.get('/:userId/enrollments', adminAuth, getUserEnrollments);
-router.get('/:userId/payments', adminAuth, getUserPayments);
-router.get('/:userId/activity', adminAuth, getUserActivity);
+router.get('/:id', adminAuth, requireAdminOperation('users', 'view'), getUserById);
+router.patch('/:id', adminAuth, requireAdminOperation('users', 'edit'), updateUserAdmin);
+router.delete('/:id', adminAuth, requireAdminOperation('users', 'delete'), deleteUserAdmin);
+router.patch('/:id/membership', adminAuth, requireAdminOperation('memberships', 'edit'), updateUserMembership);
+router.get('/:userId/enrollments', adminAuth, requireAdminOperation('users', 'view'), getUserEnrollments);
+router.get('/:userId/payments', adminAuth, requireAdminOperation('users', 'view'), getUserPayments);
+router.get('/:userId/activity', adminAuth, requireAdminOperation('users', 'view'), getUserActivity);
 
 export default router;

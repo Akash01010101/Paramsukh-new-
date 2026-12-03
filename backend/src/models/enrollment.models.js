@@ -15,6 +15,15 @@ const enrollmentSchema = new mongoose.Schema({
   },
   
   // Enrollment status
+  accessSource: {
+    type: String,
+    enum: ['free', 'membership', 'purchase', 'admin_grant'],
+    default: 'membership'
+  },
+  paymentId: {
+    type: String,
+    default: null
+  },
   enrolledAt: {
     type: Date,
     default: Date.now

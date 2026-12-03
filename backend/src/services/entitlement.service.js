@@ -1,5 +1,6 @@
 import { User } from '../models/user.models.js';
 import { UserMembership } from '../models/userMembership.models.js';
+import { Enrollment } from '../models/enrollment.models.js';
 import { resolveMembershipPlanInheritanceFromPlan, resolveMembershipPlanInheritanceBySlug, normalizePlanSlug } from './membershipPlan.service.js';
 
 const normalize = (value) => String(value || '').trim().toLowerCase();
@@ -130,13 +131,26 @@ export const evaluateCourseEnrollmentAccess = async ({
 
   const isCourseFree = !course.includedInPlans || course.includedInPlans.length === 0;
 
+  // Allow access if user already owns an enrollment (e.g., standalone purchase or admin grant)
+  const existingEnrollment = await Enrollment.findOne({ userId, courseId: course._id }).select('_id accessSource').lean();
+  if (existingEnrollment) {
+    return {
+      allowed: true,
+      reason: existingEnrollment.accessSource === 'purchase' ? 'purchased' : 'already_enrolled',
+      entitlement,
+    };
+  }
+
   if (!isCourseFree && !entitlement.isPaid) {
     return {
       allowed: false,
       reason: 'plan_required',
-      message: 'This course requires an active membership plan.',
+      message: course.allowIndividualPurchase && course.price > 0
+        ? 'Purchase this course or activate an eligible membership plan.'
+        : 'This course requires an active membership plan.',
       statusCode: 403,
       upgradeRequired: true,
+      canPurchaseIndividually: !!(course.allowIndividualPurchase && course.price > 0),
     };
   }
 
@@ -195,20 +209,88 @@ export const evaluateCommunityAccess = async (userId) => {
   }
 
   if (entitlement.source === 'dynamic' || entitlement.source === 'fallback_user_field') {
+    if (entitlement.communityAccess === true) {
+      return {
+        hasAccess: true,
+        reason: 'allowed',
+        plan: entitlement.planSlug,
+        status: entitlement.user.subscriptionStatus,
+        isFreeUser: false,
+      };
+    }
     return {
-      hasAccess: entitlement.communityAccess === true,
-      reason: entitlement.communityAccess ? 'allowed' : 'not_included',
+      hasAccess: true,
+      reason: 'general_fallback',
       plan: entitlement.planSlug,
       status: entitlement.user.subscriptionStatus,
+      isFreeUser: true,
     };
   }
 
-  // Free users / no plan — no community access
+  // Free users / no plan — grant access to General Community
   return {
-    hasAccess: false,
+    hasAccess: true,
     reason: 'free_plan',
     plan: 'free',
     status: entitlement.user.subscriptionStatus,
     isFreeUser: true,
   };
+};
+
+export const hasAnyRequiredMembership = async (userId, requiredMembershipIds = []) => {
+  const required = (Array.isArray(requiredMembershipIds) ? requiredMembershipIds : [])
+    .map((id) => String(id?._id || id || '').trim())
+    .filter(Boolean);
+
+  if (required.length === 0) {
+    return { hasAccess: true, reason: 'no_membership_required' };
+  }
+
+  if (!userId) {
+    return { hasAccess: false, reason: 'authentication_required' };
+  }
+
+  const requiredSet = new Set(required);
+
+  const activeMemberships = await UserMembership.find({
+    userId,
+    status: 'active',
+    $or: [
+      { endDate: { $gte: new Date() } },
+      { endDate: null },
+      { endDate: { $exists: false } },
+    ],
+  })
+    .populate('planId')
+    .lean();
+
+  for (const mem of activeMemberships) {
+    if (!mem.planId) continue;
+    const planIdStr = String(mem.planId._id);
+    if (requiredSet.has(planIdStr)) {
+      return { hasAccess: true, reason: 'membership_matched', planId: planIdStr };
+    }
+    const inherited = (mem.planId.access?.inheritedPlanIds || []).map((id) => String(id));
+    if (inherited.some((id) => requiredSet.has(id))) {
+      return { hasAccess: true, reason: 'membership_inherited', planId: planIdStr };
+    }
+  }
+
+  // Legacy fallback via User.subscriptionPlan
+  const user = await User.findById(userId)
+    .select('subscriptionPlan subscriptionStatus subscriptionEndDate')
+    .lean();
+  if (user?.subscriptionPlan && user?.subscriptionStatus === 'active') {
+    const isExpired = user.subscriptionEndDate && new Date(user.subscriptionEndDate) < new Date();
+    const slug = normalizePlanSlug(user.subscriptionPlan);
+    if (slug && slug !== 'free' && !isExpired) {
+      const inheritance = await resolveMembershipPlanInheritanceBySlug(slug);
+      const userPlanIds = (inheritance.planIds || []).map(String);
+      if (userPlanIds.some((id) => requiredSet.has(id))) {
+        return { hasAccess: true, reason: 'legacy_plan_matched' };
+      }
+    }
+  }
+
+  return { hasAccess: false, reason: 'membership_required' };
 };

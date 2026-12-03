@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -20,6 +20,8 @@ import AmbientGlow from '../components/AmbientGlow';
 import { useCourseStore, Video, Assignment, Pdf } from '../store/courseStore';
 import { useAuthStore } from '../store/authStore';
 import { useTheme } from '../hooks/useTheme';
+import apiClient from '../utils/apiClient';
+import { openPaymentLink, savePendingPaymentLink, clearPendingPaymentLinks } from '../utils/paymentBrowser';
 
 function LessonCard({ children, onPress, style, isLocked, ...props }: any) {
   const scale = React.useRef(new Animated.Value(1)).current;
@@ -93,7 +95,7 @@ export default function CourseDetailScreen() {
     gap: 12,
   },
   loadingText: {
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     fontSize: 14,
   },
 
@@ -155,7 +157,7 @@ export default function CourseDetailScreen() {
   },
   metaText: {
     fontSize: 13,
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     fontWeight: '600',
   },
   metaDivider: {
@@ -183,7 +185,7 @@ export default function CourseDetailScreen() {
   progressLabel: {
     fontSize: 14,
     fontWeight: '700',
-    color: 'colors.border',
+    color: '#CBD5E1',
     letterSpacing: 0.2,
   },
   progressPct: {
@@ -203,7 +205,7 @@ export default function CourseDetailScreen() {
   },
   progressSub: {
     fontSize: 12,
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     fontWeight: '600',
   },
 
@@ -226,7 +228,7 @@ export default function CourseDetailScreen() {
   },
   descText: {
     fontSize: 14,
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     lineHeight: 22,
   },
 
@@ -330,16 +332,82 @@ export default function CourseDetailScreen() {
   const { currentCourse, fetchCourseById, fetchEnrollmentProgress, enrollmentProgress, isLoading, error } =
     useCourseStore();
   const { token } = useAuthStore();
+  const [purchasingCourse, setPurchasingCourse] = useState(false);
 
   useEffect(() => {
     if (courseId) {
       fetchCourseById(courseId);
-      // Only fetch progress if the user is authenticated – avoids the 404
-      if (token) {
-        fetchEnrollmentProgress(courseId);
-      }
     }
-  }, [courseId, token, fetchCourseById, fetchEnrollmentProgress]);
+  }, [courseId, fetchCourseById]);
+
+  const hasCourseAccess = currentCourse?.hasAccess !== false;
+
+  useEffect(() => {
+    if (courseId && token && currentCourse?._id === courseId && hasCourseAccess) {
+      fetchEnrollmentProgress(courseId);
+    }
+  }, [courseId, token, currentCourse?._id, hasCourseAccess, fetchEnrollmentProgress]);
+
+  const handleBuyCourseIndividually = async () => {
+    if (!token) {
+      Alert.alert('Sign In Required', 'Please sign in to purchase this course.', [
+        { text: 'OK', onPress: () => router.push('/(auth)/login' as any) },
+      ]);
+      return;
+    }
+    if (!currentCourse?._id || purchasingCourse) return;
+    setPurchasingCourse(true);
+    try {
+      const callbackUrl = 'paramsukh://payment-done';
+      const linkRes = await apiClient.post('/payments/course-link', {
+        courseId: currentCourse._id,
+        callbackUrl,
+      });
+      if (!linkRes.data?.success || !linkRes.data?.data?.url) {
+        Alert.alert('Payment Error', linkRes.data?.message || 'Unable to start course checkout.');
+        return;
+      }
+      const { url, paymentLinkId, expiresAt } = linkRes.data.data;
+      if (paymentLinkId) {
+        await savePendingPaymentLink({
+          type: 'course',
+          id: currentCourse._id,
+          paymentLinkId,
+          url,
+          expiresAt,
+          confirmPayload: { paymentLinkId, courseId: currentCourse._id },
+        });
+      }
+      const openResult = await openPaymentLink({
+        url,
+        useAuthSession: true,
+        callbackUrl,
+        confirm: async () => {
+          const confirmRes = await apiClient.post('/payments/course-link/confirm', {
+            paymentLinkId,
+            courseId: currentCourse._id,
+          });
+          return {
+            success: !!confirmRes.data?.success && !!confirmRes.data?.enrolled,
+            data: confirmRes.data,
+            message: confirmRes.data?.message,
+          };
+        },
+      });
+      if (openResult.success) {
+        await clearPendingPaymentLinks('course', currentCourse._id, paymentLinkId);
+        await fetchCourseById(currentCourse._id);
+        await fetchEnrollmentProgress(currentCourse._id);
+        Alert.alert('Course Unlocked', `You now have full access to "${currentCourse.title}"!`);
+      } else {
+        await fetchCourseById(currentCourse._id);
+      }
+    } catch (err: any) {
+      Alert.alert('Purchase Error', err?.response?.data?.message || err?.message || 'Could not start purchase.');
+    } finally {
+      setPurchasingCourse(false);
+    }
+  };
 
   const videos: Video[] = [...(currentCourse?.videos || [])].sort((a, b) => (a.order || 0) - (b.order || 0));
   const totalPdfs = currentCourse?.pdfs?.length || 0;
@@ -353,22 +421,45 @@ export default function CourseDetailScreen() {
         ? Math.round(((completedVideos + completedPdfs) / (videos.length + totalPdfs)) * 100) 
         : 0);
 
-  const handleVideoPress = (video: Video) => {
+  const handleVideoPress = (video: Video, asFreePreview = false) => {
     router.push({
       pathname: '/video-player',
       params: {
         courseId,
-        courseTitle,
+        courseTitle: currentCourse?.title || courseTitle,
         courseColor,
         videoId: video._id,
         videoTitle: video.title,
         videoDuration: video.duration,
         videoUrl: video.videoUrl,
+        ...(asFreePreview ? { isFree: '1' } : {}),
+      },
+    });
+  };
+
+  const handlePlayIntroVideo = () => {
+    if (!currentCourse?.introVideoUrl) return;
+    router.push({
+      pathname: '/video-player',
+      params: {
+        courseId,
+        courseTitle: currentCourse.title || courseTitle,
+        courseColor,
+        videoId: `intro_${courseId}`,
+        videoTitle: `${currentCourse.title || courseTitle} — Introduction`,
+        videoDuration: 'Intro',
+        videoUrl: currentCourse.introVideoUrl,
+        isIntro: '1',
+        isFree: '1',
       },
     });
   };
 
   const handleAssignmentPress = (assignment: Assignment) => {
+    if (!hasCourseAccess) {
+      Alert.alert('Course Locked', 'Unlock the full course via purchase or membership to access assignments.');
+      return;
+    }
     router.push({
       pathname: '/assignment-viewer',
       params: {
@@ -380,6 +471,10 @@ export default function CourseDetailScreen() {
   };
 
   const handlePdfPress = async (pdf: Pdf) => {
+    if (!hasCourseAccess && !pdf.isFree) {
+      Alert.alert('Course Locked', 'Unlock the full course via purchase or membership to access this PDF.');
+      return;
+    }
     let url = pdf.pdfUrl || '';
     if (!url) return;
     try {
@@ -461,19 +556,117 @@ export default function CourseDetailScreen() {
             
             <View style={styles.courseMetaRow}>
               <View style={styles.metaItem}>
-                <Ionicons name="time-outline" size={14} color="colors.textSecondary" />
-                <Text style={styles.metaText}>{courseDuration}</Text>
+                <Ionicons name="time-outline" size={14} color="#94A3B8" />
+                <Text style={styles.metaText}>{currentCourse?.duration || courseDuration}</Text>
               </View>
               <View style={styles.metaDivider} />
               <View style={styles.metaItem}>
-                <Ionicons name="play-circle-outline" size={14} color="colors.textSecondary" />
+                <Ionicons name="play-circle-outline" size={14} color="#94A3B8" />
                 <Text style={styles.metaText}>{videos.length} lessons</Text>
               </View>
             </View>
+
+            {currentCourse?.introVideoUrl ? (
+              <TouchableOpacity
+                onPress={handlePlayIntroVideo}
+                activeOpacity={0.85}
+                style={{
+                  marginTop: 18,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  backgroundColor: courseColor,
+                  paddingHorizontal: 20,
+                  paddingVertical: 12,
+                  borderRadius: 14,
+                }}
+              >
+                <Ionicons name="play-circle" size={20} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                  Watch Free Intro Video
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
 
+          {/* ── Unlock Options Card (when course is locked) ── */}
+          {!hasCourseAccess && (
+            <View
+              style={{
+                marginHorizontal: 16,
+                marginTop: 14,
+                backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                borderRadius: 20,
+                padding: 18,
+                borderWidth: 1,
+                borderColor: 'rgba(255, 255, 255, 0.12)',
+                gap: 12,
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <Ionicons name="lock-closed" size={20} color="#FBBF24" />
+                <Text style={{ fontSize: 16, fontWeight: '700', color: '#F8FAFC', flex: 1 }}>
+                  Unlock Full Course
+                </Text>
+              </View>
+              <Text style={{ fontSize: 13, color: '#CBD5E1', lineHeight: 19 }}>
+                {currentCourse?.allowIndividualPurchase && (currentCourse?.price || 0) > 0
+                  ? 'Purchase this course directly without a membership, or unlock it by upgrading your membership plan.'
+                  : 'Upgrade your membership plan to unlock all lessons, assignments, and PDF study materials.'}
+              </Text>
+              <View style={{ gap: 10, marginTop: 4 }}>
+                {currentCourse?.allowIndividualPurchase && (currentCourse?.price || 0) > 0 && (
+                  <TouchableOpacity
+                    onPress={handleBuyCourseIndividually}
+                    disabled={purchasingCourse}
+                    style={{
+                      backgroundColor: '#10B981',
+                      borderRadius: 12,
+                      paddingVertical: 13,
+                      alignItems: 'center',
+                      flexDirection: 'row',
+                      justifyContent: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    {purchasingCourse ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <Ionicons name="card-outline" size={18} color="#FFFFFF" />
+                        <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+                          Buy Course for ₹{Number(currentCourse.price).toLocaleString('en-IN')}
+                        </Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                )}
+                <TouchableOpacity
+                  onPress={() => router.push('/(home)/my-membership')}
+                  style={{
+                    backgroundColor: 'rgba(139, 92, 246, 0.2)',
+                    borderWidth: 1,
+                    borderColor: '#8B5CF6',
+                    borderRadius: 12,
+                    paddingVertical: 12,
+                    alignItems: 'center',
+                    flexDirection: 'row',
+                    justifyContent: 'center',
+                    gap: 8,
+                  }}
+                >
+                  <Ionicons name="ribbon-outline" size={18} color="#C4B5FD" />
+                  <Text style={{ color: '#EDE9FE', fontWeight: '700', fontSize: 14 }}>
+                    Get / Upgrade Membership
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           {/* ── Progress card ── */}
-          {token && (videos.length > 0 || totalPdfs > 0) && (
+          {token && hasCourseAccess && (videos.length > 0 || totalPdfs > 0) && (
             <View style={styles.progressCard}>
               <View style={styles.progressHeader}>
                 <Text style={styles.progressLabel}>Your Progress</Text>
@@ -491,10 +684,18 @@ export default function CourseDetailScreen() {
           )}
 
           {/* ── Description ── */}
-          {currentCourse?.description ? (
+          {(currentCourse?.shortDescription || currentCourse?.description) ? (
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>About this Course</Text>
-              <Text style={styles.descText}>{currentCourse.description}</Text>
+              {currentCourse?.shortDescription &&
+              currentCourse.shortDescription.trim() !== (currentCourse.description || '').trim() ? (
+                <Text style={[styles.descText, { color: '#E2E8F0', fontWeight: '600', marginBottom: 8 }]}>
+                  {currentCourse.shortDescription}
+                </Text>
+              ) : null}
+              {currentCourse?.description ? (
+                <Text style={styles.descText}>{currentCourse.description}</Text>
+              ) : null}
             </View>
           ) : null}
 
@@ -513,21 +714,29 @@ export default function CourseDetailScreen() {
             ) : (
               videos.map((video, idx) => {
                 const isCompleted = enrollmentProgress?.completedVideos?.includes(video._id);
-                const isLocked = currentCourse?.strictVideoOrder && idx > 0 && !enrollmentProgress?.completedVideos?.includes(videos[idx - 1]._id);
+                const isFreeLesson = !!video.isFree;
+                const lockedByMembership = !hasCourseAccess && !isFreeLesson;
+                const lockedByOrder = hasCourseAccess && currentCourse?.strictVideoOrder && idx > 0 && !enrollmentProgress?.completedVideos?.includes(videos[idx - 1]._id);
+                const isLocked = Boolean(lockedByMembership || lockedByOrder);
                 return (
                   <LessonCard
                     key={video._id}
                     style={[styles.videoRow, isLocked && { opacity: 0.55 }]}
                     isLocked={isLocked}
                     onPress={() => {
-                      if (isLocked) {
+                      if (lockedByMembership) {
+                        Alert.alert(
+                          'Course Locked',
+                          'Watch the free preview lessons or unlock the full course via individual purchase or membership.'
+                        );
+                      } else if (lockedByOrder) {
                         Alert.alert(
                           'Lesson Locked',
                           'Please watch and complete the previous video lessons in order to unlock this one.',
                           [{ text: 'OK' }]
                         );
                       } else {
-                        handleVideoPress(video);
+                        handleVideoPress(video, !hasCourseAccess && isFreeLesson);
                       }
                     }}
                   >
@@ -555,7 +764,14 @@ export default function CourseDetailScreen() {
 
                     {/* Info */}
                     <View style={styles.videoInfo}>
-                      <Text style={styles.videoIndex}>Lesson {String(idx + 1).padStart(2, '0')}</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                        <Text style={[styles.videoIndex, { marginBottom: 0 }]}>Lesson {String(idx + 1).padStart(2, '0')}</Text>
+                        {isFreeLesson && (
+                          <View style={{ backgroundColor: 'rgba(16, 185, 129, 0.2)', paddingHorizontal: 7, paddingVertical: 2, borderRadius: 6 }}>
+                            <Text style={{ color: '#34D399', fontSize: 10, fontWeight: '700' }}>FREE PREVIEW</Text>
+                          </View>
+                        )}
+                      </View>
                       <Text style={styles.videoTitle} numberOfLines={2}>
                         {video.title}
                       </Text>

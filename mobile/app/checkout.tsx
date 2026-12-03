@@ -10,13 +10,14 @@ import apiClient from '../utils/apiClient';
 import { API_URL } from '../config/api';
 import { openPaymentLink, savePendingPaymentLink, clearPendingPaymentLinks } from '../utils/paymentBrowser';
 import { useTheme } from '../hooks/useTheme';
+import CouponSection from '../components/CouponSection';
 
 export default function CheckoutScreen() {
   const { colors } = useTheme();
   const styles = StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: 'colors.background',
+        backgroundColor: colors.background,
     },
     header: {
         flexDirection: 'row',
@@ -25,9 +26,9 @@ export default function CheckoutScreen() {
         paddingHorizontal: 20,
         paddingTop: 50,
         paddingBottom: 16,
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         borderBottomWidth: 1,
-        borderBottomColor: 'colors.border',
+        borderBottomColor: colors.border,
     },
     backButton: {
         padding: 8,
@@ -35,7 +36,7 @@ export default function CheckoutScreen() {
     headerTitle: {
         fontSize: 18,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
     },
     scrollContent: {
         padding: 16,
@@ -53,10 +54,10 @@ export default function CheckoutScreen() {
     sectionTitle: {
         fontSize: 16,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
     },
     card: {
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         borderRadius: 12,
         padding: 16,
         shadowColor: '#000',
@@ -66,7 +67,7 @@ export default function CheckoutScreen() {
         elevation: 2,
     },
     formCard: {
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         borderRadius: 12,
         padding: 16,
     },
@@ -74,17 +75,17 @@ export default function CheckoutScreen() {
         fontSize: 16,
         fontWeight: '700',
         marginBottom: 16,
-        color: 'colors.text',
+        color: colors.text,
     },
     input: {
-        backgroundColor: 'colors.background',
+        backgroundColor: colors.background,
         borderWidth: 1,
-        borderColor: 'colors.border',
+        borderColor: colors.border,
         borderRadius: 8,
         padding: 12,
         fontSize: 14,
         marginBottom: 12,
-        color: 'colors.text',
+        color: colors.text,
     },
     row: {
         flexDirection: 'row',
@@ -100,20 +101,20 @@ export default function CheckoutScreen() {
         paddingHorizontal: 16,
         borderRadius: 8,
         borderWidth: 1,
-        borderColor: 'colors.border',
+        borderColor: colors.border,
     },
     cancelButtonText: {
-        color: 'colors.text',
+        color: colors.text,
         fontWeight: '600',
     },
     saveButton: {
-        backgroundColor: 'colors.text',
+        backgroundColor: colors.text,
         paddingVertical: 10,
         paddingHorizontal: 24,
         borderRadius: 8,
     },
     saveButtonText: {
-        color: 'colors.surface',
+        color: colors.surface,
         fontWeight: '600',
     },
     addressHeader: {
@@ -125,8 +126,8 @@ export default function CheckoutScreen() {
     addressType: {
         fontSize: 12,
         fontWeight: '700',
-        color: 'colors.textSecondary',
-        backgroundColor: 'colors.surfaceSecondary',
+        color: colors.textSecondary,
+        backgroundColor: colors.surfaceSecondary,
         paddingHorizontal: 8,
         paddingVertical: 2,
         borderRadius: 4,
@@ -139,7 +140,7 @@ export default function CheckoutScreen() {
     addressName: {
         fontSize: 16,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
         marginBottom: 4,
     },
     addressText: {
@@ -149,7 +150,7 @@ export default function CheckoutScreen() {
     },
     phoneText: {
         fontSize: 14,
-        color: 'colors.text',
+        color: colors.text,
         marginTop: 6,
         fontWeight: '500',
     },
@@ -165,12 +166,12 @@ export default function CheckoutScreen() {
     addressList: {
         marginTop: 16,
         borderTopWidth: 1,
-        borderTopColor: 'colors.border',
+        borderTopColor: colors.border,
         paddingTop: 12,
     },
     otherAddressLabel: {
         fontSize: 13,
-        color: 'colors.textSecondary',
+        color: colors.textSecondary,
         marginBottom: 8,
     },
     otherAddressItem: {
@@ -181,17 +182,17 @@ export default function CheckoutScreen() {
     },
     otherAddressText: {
         fontSize: 14,
-        color: 'colors.text',
+        color: colors.text,
     },
     paymentOption: {
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         padding: 16,
         borderRadius: 12,
         marginBottom: 12,
         borderWidth: 1,
-        borderColor: 'colors.border',
+        borderColor: colors.border,
     },
     paymentOptionActive: {
         borderColor: '#3B82F6',
@@ -202,7 +203,7 @@ export default function CheckoutScreen() {
         height: 20,
         borderRadius: 10,
         borderWidth: 2,
-        borderColor: 'colors.textSecondary',
+        borderColor: colors.textSecondary,
         alignItems: 'center',
         justifyContent: 'center',
         marginRight: 12,
@@ -216,7 +217,7 @@ export default function CheckoutScreen() {
     paymentText: {
         fontSize: 15,
         fontWeight: '500',
-        color: 'colors.text',
+        color: colors.text,
     },
     referralBalanceRow: {
         flexDirection: 'row',
@@ -234,7 +235,7 @@ export default function CheckoutScreen() {
     },
     referralRateText: {
         fontSize: 12,
-        color: 'colors.textSecondary',
+        color: colors.textSecondary,
     },
     referralInputRow: {
         flexDirection: 'row',
@@ -242,13 +243,13 @@ export default function CheckoutScreen() {
     },
     referralInput: {
         flex: 1,
-        backgroundColor: 'colors.background',
+        backgroundColor: colors.background,
         borderWidth: 1,
-        borderColor: 'colors.border',
+        borderColor: colors.border,
         borderRadius: 8,
         padding: 12,
         fontSize: 14,
-        color: 'colors.text',
+        color: colors.text,
     },
     referralClearButton: {
         marginLeft: 8,
@@ -272,22 +273,22 @@ export default function CheckoutScreen() {
     },
     summaryLabel: {
         fontSize: 14,
-        color: 'colors.textSecondary',
+        color: colors.textSecondary,
     },
     summaryValue: {
         fontSize: 14,
         fontWeight: '600',
-        color: 'colors.text',
+        color: colors.text,
     },
     divider: {
         height: 1,
-        backgroundColor: 'colors.border',
+        backgroundColor: colors.border,
         marginVertical: 12,
     },
     totalLabel: {
         fontSize: 16,
         fontWeight: '700',
-        color: 'colors.text',
+        color: colors.text,
     },
     totalValue: {    
         fontSize: 18,
@@ -299,13 +300,13 @@ export default function CheckoutScreen() {
         bottom: 0,
         left: 0,
         right: 0,
-        backgroundColor: 'colors.surface',
+        backgroundColor: colors.surface,
         padding: 16,
         borderTopWidth: 1,
-        borderTopColor: 'colors.border',
+        borderTopColor: colors.border,
     },
     placeOrderButton: {
-        backgroundColor: 'colors.text',
+        backgroundColor: colors.text,
         flexDirection: 'row',
         alignItems: 'center',
         justifyContent: 'center',
@@ -317,7 +318,7 @@ export default function CheckoutScreen() {
         opacity: 0.6,
     },
   placeOrderText: {
-    color: 'colors.surface',
+    color: colors.surface,
     fontSize: 16,
     fontWeight: '700',
   },
@@ -329,18 +330,18 @@ export default function CheckoutScreen() {
   },
   emptyCartText: {
     fontSize: 16,
-    color: 'colors.textSecondary',
+    color: colors.textSecondary,
     marginTop: 16,
     marginBottom: 24,
   },
   shopButton: {
-    backgroundColor: 'colors.text',
+    backgroundColor: colors.text,
     paddingVertical: 12,
     paddingHorizontal: 24,
     borderRadius: 12,
   },
   shopButtonText: {
-    color: 'colors.surface',
+    color: colors.surface,
     fontSize: 14,
     fontWeight: '600',
   },
@@ -511,13 +512,13 @@ export default function CheckoutScreen() {
         <View style={styles.container}>
           <View style={styles.header}>
             <TouchableOpacity style={styles.backButton} onPress={() => { if (router.canGoBack()) router.back(); }}>
-              <Ionicons name="arrow-back" size={24} color="colors.text" />
+              <Ionicons name="arrow-back" size={24} color={colors.text} />
             </TouchableOpacity>
             <Text style={styles.headerTitle}>Checkout</Text>
             <View style={{ width: 40 }} />
           </View>
           <View style={styles.emptyCart}>
-            <Ionicons name="cart-outline" size={64} color="colors.border" />
+            <Ionicons name="cart-outline" size={64} color={colors.border} />
             <Text style={styles.emptyCartText}>Your cart is empty</Text>
             <TouchableOpacity style={styles.shopButton} onPress={() => router.replace('/shops')}>
               <Text style={styles.shopButtonText}>Continue Shopping</Text>
@@ -533,7 +534,7 @@ export default function CheckoutScreen() {
         <View style={styles.container}>
             <View style={styles.header}>
                 <TouchableOpacity style={styles.backButton} onPress={() => { if (router.canGoBack()) router.back(); }}>
-                    <Ionicons name="arrow-back" size={24} color="colors.text" />
+                    <Ionicons name="arrow-back" size={24} color={colors.text} />
                 </TouchableOpacity>
                 <Text style={styles.headerTitle}>Checkout</Text>
                 <View style={{ width: 40 }} />
@@ -544,7 +545,7 @@ export default function CheckoutScreen() {
                 {/* Shipping Address Section */}
                 <View style={styles.section}>
                     <View style={styles.sectionHeader}>
-                        <Ionicons name="location-outline" size={20} color="colors.text" />
+                        <Ionicons name="location-outline" size={20} color={colors.text} />
                         <Text style={styles.sectionTitle}>Shipping Address</Text>
                     </View>
 
@@ -555,14 +556,14 @@ export default function CheckoutScreen() {
                             <TextInput
                                 style={styles.input}
                                 placeholder="Full Name"
-                                placeholderTextColor="colors.textSecondary"
+                                placeholderTextColor={colors.textSecondary}
                                 value={newAddress.fullName}
                                 onChangeText={t => setNewAddress({ ...newAddress, fullName: t })}
                             />
                             <TextInput
                                 style={styles.input}
                                 placeholder="Phone Number"
-                                placeholderTextColor="colors.textSecondary"
+                                placeholderTextColor={colors.textSecondary}
                                 keyboardType="phone-pad"
                                 value={newAddress.phone}
                                 onChangeText={t => setNewAddress({ ...newAddress, phone: t })}
@@ -570,7 +571,7 @@ export default function CheckoutScreen() {
                             <TextInput
                                 style={styles.input}
                                 placeholder="Address Line 1 (House No, Street)"
-                                placeholderTextColor="colors.textSecondary"
+                                placeholderTextColor={colors.textSecondary}
                                 value={newAddress.addressLine1}
                                 onChangeText={t => setNewAddress({ ...newAddress, addressLine1: t })}
                             />       
@@ -578,14 +579,14 @@ export default function CheckoutScreen() {
                                 <TextInput
                                     style={[styles.input, { flex: 1, marginRight: 8 }]}
                                     placeholder="City"
-                                    placeholderTextColor="colors.textSecondary"
+                                    placeholderTextColor={colors.textSecondary}
                                     value={newAddress.city}
                                     onChangeText={t => setNewAddress({ ...newAddress, city: t })}
                                 />
                                 <TextInput
                                     style={[styles.input, { flex: 1 }]}
                                     placeholder="State"
-                                    placeholderTextColor="colors.textSecondary"
+                                    placeholderTextColor={colors.textSecondary}
                                     value={newAddress.state}
                                     onChangeText={t => setNewAddress({ ...newAddress, state: t })}
                                 />    
@@ -594,7 +595,7 @@ export default function CheckoutScreen() {
                                 <TextInput
                                     style={[styles.input, { flex: 1, marginRight: 8 }]}
                                     placeholder="Pincode"
-                                    placeholderTextColor="colors.textSecondary"
+                                    placeholderTextColor={colors.textSecondary}
                                     keyboardType="numeric"
                                     value={newAddress.pincode}
                                     onChangeText={t => setNewAddress({ ...newAddress, pincode: t })}
@@ -602,7 +603,7 @@ export default function CheckoutScreen() {
                                 <TextInput
                                     style={[styles.input, { flex: 1 }]}
                                     placeholder="Country"
-                                    placeholderTextColor="colors.textSecondary"
+                                    placeholderTextColor={colors.textSecondary}
                                     value={newAddress.country}
                                     editable={false}
                                 />
@@ -623,7 +624,7 @@ export default function CheckoutScreen() {
                                     disabled={isAddressLoading}
                                 >
                                     {isAddressLoading ? (
-                                        <ActivityIndicator color="colors.surface" size="small" />
+                                        <ActivityIndicator color={colors.surface} size="small" />
                                     ) : (
                                         <Text style={styles.saveButtonText}>Save & Use</Text>
                                     )}
@@ -660,7 +661,7 @@ export default function CheckoutScreen() {
                                                     style={styles.otherAddressItem}
                                                     onPress={() => setSelectedAddressId(addr._id)}
                                                 >
-                                                    <Ionicons name="location-outline" size={16} color="colors.textSecondary" />
+                                                    <Ionicons name="location-outline" size={16} color={colors.textSecondary} />
                                                     <Text style={styles.otherAddressText} numberOfLines={1}>
                                                         {addr.fullName}, {addr.city}
                                                     </Text>
@@ -679,7 +680,7 @@ export default function CheckoutScreen() {
                 {/* Payment Method */}
                 <View style={styles.section}>
                     <View style={styles.sectionHeader}>
-                        <Ionicons name="card-outline" size={20} color="colors.text" />
+                        <Ionicons name="card-outline" size={20} color={colors.text} />
                         <Text style={styles.sectionTitle}>Payment Method</Text>
                     </View>
                     <TouchableOpacity
@@ -706,7 +707,7 @@ export default function CheckoutScreen() {
                 {referralPoints > 0 && (
                     <View style={styles.section}>
                         <View style={styles.sectionHeader}>
-                            <Ionicons name="gift-outline" size={20} color="colors.text" />
+                            <Ionicons name="gift-outline" size={20} color={colors.text} />
                             <Text style={styles.sectionTitle}>Use Referral Points</Text>
                         </View>
                         <View style={styles.card}>
@@ -720,7 +721,7 @@ export default function CheckoutScreen() {
                                 <TextInput
                                     style={styles.referralInput}
                                     placeholder="Enter points to redeem"
-                                    placeholderTextColor="colors.textSecondary"
+                                    placeholderTextColor={colors.textSecondary}
                                     keyboardType="numeric"
                                     value={usePoints > 0 ? String(usePoints) : ''}
                                     onChangeText={(text) => {
@@ -733,7 +734,7 @@ export default function CheckoutScreen() {
                                         style={styles.referralClearButton}
                                         onPress={() => setUsePoints(0)}
                                     >
-                                        <Ionicons name="close-circle" size={20} color="colors.textSecondary" />
+                                        <Ionicons name="close-circle" size={20} color={colors.textSecondary} />
                                     </TouchableOpacity>
                                 )}
                             </View>
@@ -749,6 +750,11 @@ export default function CheckoutScreen() {
                     </View>
                 )}
 
+                {/* Coupons & Offers */}
+                <View style={styles.section}>
+                    <CouponSection variant="checkout" />
+                </View>
+
                 {/* Order Summary */}
                 <View style={styles.section}>
                     <Text style={styles.sectionTitle}>Order Summary</Text>
@@ -757,6 +763,14 @@ export default function CheckoutScreen() {
                             <Text style={styles.summaryLabel}>Subtotal</Text>
                             <Text style={styles.summaryValue}>₹{cart.subtotal}</Text>
                         </View>
+                        {(cart.discount || 0) > 0 && (
+                            <View style={styles.summaryRow}>
+                                <Text style={[styles.summaryLabel, { color: '#10B981' }]}>
+                                    Coupon Discount{cart.coupon?.code ? ` (${cart.coupon.code})` : ''}
+                                </Text>
+                                <Text style={[styles.summaryValue, { color: '#10B981' }]}>-₹{cart.discount}</Text>
+                            </View>
+                        )}
                         <View style={styles.summaryRow}>
                             <Text style={styles.summaryLabel}>Shipping</Text>
                             <Text style={styles.summaryValue}>₹{cart.shippingCost}</Text>
@@ -783,11 +797,11 @@ export default function CheckoutScreen() {
                     disabled={isOrderLoading || isAddingAddress || isProcessing}
                 >
                     {isOrderLoading || isProcessing ? (
-                        <ActivityIndicator color="colors.surface" />
+                        <ActivityIndicator color={colors.surface} />
                     ) : (
                         <>
                             <Text style={styles.placeOrderText}>Place Order</Text>
-                            <Ionicons name="checkmark-circle-outline" size={20} color="colors.surface" />
+                            <Ionicons name="checkmark-circle-outline" size={20} color={colors.surface} />
                         </>
                     )}
                 </TouchableOpacity>

@@ -19,7 +19,7 @@ import {
     confirmPodcastPayment,
     handlePodcastPaymentWebhook,
 } from '../../controller/podcast/podcastPayment.controller.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
 
 const router = express.Router();
@@ -45,9 +45,9 @@ router.post('/:id/favorite', protectedRoutes, toggleFavorite);
 router.get('/:id/favorite-status', protectedRoutes, checkFavoriteStatus);
 
 // Admin routes
-router.get('/admin/all', adminAuth, getAdminAllPodcasts);
-router.post('/admin/create', adminAuth, createPodcast);
-router.put('/admin/:id', adminAuth, updatePodcast);
-router.delete('/admin/:id', adminAuth, deletePodcast);
+router.get('/admin/all', adminAuth, requireAdminOperation('podcasts', 'view'), getAdminAllPodcasts);
+router.post('/admin/create', adminAuth, requireAdminOperation('podcasts', 'create'), createPodcast);
+router.put('/admin/:id', adminAuth, requireAdminOperation('podcasts', 'edit'), updatePodcast);
+router.delete('/admin/:id', adminAuth, requireAdminOperation('podcasts', 'delete'), deletePodcast);
 
 export default router;

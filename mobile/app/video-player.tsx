@@ -72,7 +72,7 @@ export default function VideoPlayerScreen() {
   headerCourse: {
     fontSize: 15,
     fontWeight: '700',
-    color: 'colors.surface',
+    color: '#FFFFFF',
   },
   headerVideo: {
     fontSize: 12,
@@ -125,7 +125,7 @@ export default function VideoPlayerScreen() {
   /* External player */
   extPlayerBg: {
     ...StyleSheet.absoluteFillObject as any,
-    backgroundColor: 'colors.text',
+    backgroundColor: '#0F172A',
   },
   extPlayBtn: {
     width: 88,
@@ -167,14 +167,14 @@ export default function VideoPlayerScreen() {
   },
   infoMetaText: {
     fontSize: 13,
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     fontWeight: '500',
   },
   infoMetaDivider: {
     width: 4,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'colors.text',
+    backgroundColor: '#0F172A',
     marginHorizontal: 10,
   },
   downloadSection: {
@@ -194,7 +194,7 @@ export default function VideoPlayerScreen() {
     backgroundColor: '#64748B',
   },
   downloadBtnText: {
-    color: 'colors.surface',
+    color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 14,
   },
@@ -217,7 +217,7 @@ export default function VideoPlayerScreen() {
   },
   downloadHint: {
     marginTop: 10,
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     fontSize: 12,
     lineHeight: 18,
   },
@@ -232,7 +232,7 @@ export default function VideoPlayerScreen() {
   assignmentHeading: {
     fontSize: 13,
     fontWeight: '700',
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     textTransform: 'uppercase',
     letterSpacing: 0.5,
     marginBottom: 12,
@@ -262,7 +262,7 @@ export default function VideoPlayerScreen() {
   },
   assignmentMeta: {
     fontSize: 11,
-    color: 'colors.textSecondary',
+    color: '#94A3B8',
     marginTop: 1,
   },
 
@@ -282,7 +282,7 @@ export default function VideoPlayerScreen() {
   markBtnText: {
     fontSize: 15,
     fontWeight: '700',
-    color: 'colors.surface',
+    color: '#FFFFFF',
   },
 });
   const router = useRouter();
@@ -305,11 +305,12 @@ export default function VideoPlayerScreen() {
   const videoUrl = params.videoUrl as string;
   const courseId = params.courseId as string;
   const videoId = params.videoId as string;
+  const isFreePreview = params.isFree === '1' || params.isIntro === '1';
 
-  // Block access if not enrolled (prevents deep-link bypass)
+  // Block access if not enrolled (prevents deep-link bypass), unless watching free intro / free preview lesson
   const [accessChecked, setAccessChecked] = useState(false);
   useEffect(() => {
-    if (!courseId || !token) { setAccessChecked(true); return; }
+    if (isFreePreview || !courseId || !token) { setAccessChecked(true); return; }
     let cancelled = false;
     (async () => {
       try {
@@ -328,7 +329,7 @@ export default function VideoPlayerScreen() {
       if (!cancelled) setAccessChecked(true);
     })();
     return () => { cancelled = true; };
-  }, [courseId, token]);
+  }, [courseId, token, isFreePreview]);
 
   // Find linked assignments
   const video = currentCourse?.videos?.find(v => v._id === videoId);
@@ -340,7 +341,7 @@ export default function VideoPlayerScreen() {
   const localDownload = getDownload(videoId);
   const effectiveVideoUrl = localDownload?.localUri || videoUrl;
   const isOfflinePlayback = !!localDownload?.localUri && effectiveVideoUrl === localDownload.localUri;
-  const canDownloadOffline = !!videoId && !!courseId && !!videoUrl && isDirectVideoUrl(videoUrl);
+  const canDownloadOffline = !isFreePreview && !!videoId && !!courseId && !!videoUrl && isDirectVideoUrl(videoUrl);
   const isPremiumMember = hasActiveMembership(user);
   const downloadProgress = progressByVideoId[videoId] || 0;
   const downloadInProgress = !!activeDownloads[videoId];
@@ -452,7 +453,7 @@ export default function VideoPlayerScreen() {
       {/* ── Header ── */}
       <View style={[styles.header, { backgroundColor: courseColor }]}>
         <TouchableOpacity style={styles.backBtn} onPress={() => { if (router.canGoBack()) router.back(); }}>
-          <Ionicons name="arrow-back" size={22} color="colors.surface" />
+          <Ionicons name="arrow-back" size={22} color={colors.surface} />
         </TouchableOpacity>
         <View style={styles.headerText}>
           <Text style={styles.headerCourse} numberOfLines={1}>{courseTitle}</Text>
@@ -488,7 +489,7 @@ export default function VideoPlayerScreen() {
             />
             {loading && (
             <View style={styles.videoOverlay}>
-                <ActivityIndicator size="large" color="colors.surface" />
+                <ActivityIndicator size="large" color={colors.surface} />
               </View>
             )}
             {error && (
@@ -513,7 +514,7 @@ export default function VideoPlayerScreen() {
               onPress={handleExternalPlay}
               activeOpacity={0.8}
             >
-              <Ionicons name="play" size={48} color="colors.surface" />
+              <Ionicons name="play" size={48} color={colors.surface} />
             </TouchableOpacity>
             <Text style={styles.extPlayHint}>Tap to open in browser</Text>
           </View>
@@ -525,12 +526,12 @@ export default function VideoPlayerScreen() {
         <Text style={styles.infoTitle}>{videoTitle}</Text>
         <View style={styles.infoMeta}>
           <View style={styles.infoMetaItem}>
-            <Ionicons name="time-outline" size={15} color="colors.textSecondary" />
+            <Ionicons name="time-outline" size={15} color={colors.textSecondary} />
             <Text style={styles.infoMetaText}>{videoDuration}</Text>
           </View>
           <View style={styles.infoMetaDivider} />
           <View style={styles.infoMetaItem}>
-            <Ionicons name="videocam-outline" size={15} color="colors.textSecondary" />
+            <Ionicons name="videocam-outline" size={15} color={colors.textSecondary} />
             <Text style={styles.infoMetaText}>
               {isOfflinePlayback ? 'Offline in app' : isYouTube ? 'YouTube' : useNativePlayer ? 'In-app player' : 'External link'}
             </Text>
@@ -559,9 +560,9 @@ export default function VideoPlayerScreen() {
                 disabled={!isPremiumMember || downloadInProgress}
               >
                 {downloadInProgress ? (
-                  <ActivityIndicator size="small" color="colors.surface" />
+                  <ActivityIndicator size="small" color={colors.surface} />
                 ) : (
-                  <Ionicons name="download-outline" size={18} color="colors.surface" />
+                  <Ionicons name="download-outline" size={18} color={colors.surface} />
                 )}
                 <Text style={styles.downloadBtnText}>
                   {downloadInProgress
@@ -607,7 +608,7 @@ export default function VideoPlayerScreen() {
       )}
 
       {/* ── Mark complete ── */}
-      {token && (
+      {token && !isFreePreview && (
         <View style={styles.actionSection}>
           <TouchableOpacity
             onPress={markComplete}
@@ -623,7 +624,7 @@ export default function VideoPlayerScreen() {
             <Ionicons
               name={marked ? 'checkmark-circle' : 'checkmark-circle-outline'}
               size={20}
-              color="colors.surface"
+              color={colors.surface}
             />
             <Text style={styles.markBtnText}>
               {marked ? 'Completed ✓' : 'Mark as Complete'}

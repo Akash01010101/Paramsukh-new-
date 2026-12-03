@@ -7,6 +7,7 @@ import toast from 'react-hot-toast';
 import { Search, Plus, Edit, Trash2, Eye, Video, FolderOpen, Users, Award, TrendingUp, BarChart3 } from 'lucide-react';
 import Image from 'next/image';
 import CourseModal from '@/components/CourseModal';
+import { useAuthStore } from '@/lib/store/authStore';
 
 interface Course {
     _id: string;
@@ -45,6 +46,10 @@ interface EnrollmentStats {
 
 export default function CoursesPage() {
     const router = useRouter();
+    const hasOperation = useAuthStore((s) => s.hasOperation);
+    const canCreate = hasOperation('courses', 'create');
+    const canEdit = hasOperation('courses', 'edit');
+    const canDelete = hasOperation('courses', 'delete');
     const [courses, setCourses] = useState<Course[]>([]);
     const [loading, setLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -168,13 +173,15 @@ export default function CoursesPage() {
                     <h1 className="text-3xl font-bold text-secondary">Courses Management</h1>
                     <p className="text-gray-900 mt-1">Manage all courses and content</p>
                 </div>
-                <button
-                    onClick={handleCreate}
-                    className="flex items-center space-x-2 px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-lg transition duration-200 font-medium"
-                >
-                    <Plus className="w-5 h-5" />
-                    <span>Create Course</span>
-                </button>
+                {canCreate && (
+                    <button
+                        onClick={handleCreate}
+                        className="flex items-center space-x-2 px-6 py-3 bg-primary hover:bg-primary-dark text-white rounded-lg transition duration-200 font-medium"
+                    >
+                        <Plus className="w-5 h-5" />
+                        <span>Create Course</span>
+                    </button>
+                )}
             </div>
 
             {/* Search Bar */}
@@ -308,25 +315,29 @@ export default function CoursesPage() {
                                         <FolderOpen className="w-4 h-4" />
                                         Manage
                                     </button>
-                                    <button
-                                        onClick={() => handleEdit(course)}
-                                        className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition"
-                                        title="Edit course"
-                                    >
-                                        <Edit className="w-4 h-4" />
-                                    </button>
-                                    <button
-                                        onClick={() => handleDelete(course._id)}
-                                        disabled={deleting === course._id}
-                                        className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
-                                        title="Delete course"
-                                    >
-                                        {deleting === course._id ? (
-                                            <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
-                                        ) : (
-                                            <Trash2 className="w-4 h-4" />
-                                        )}
-                                    </button>
+                                    {canEdit && (
+                                        <button
+                                            onClick={() => handleEdit(course)}
+                                            className="p-2 text-green-600 hover:bg-green-50 rounded-lg transition"
+                                            title="Edit course"
+                                        >
+                                            <Edit className="w-4 h-4" />
+                                        </button>
+                                    )}
+                                    {canDelete && (
+                                        <button
+                                            onClick={() => handleDelete(course._id)}
+                                            disabled={deleting === course._id}
+                                            className="p-2 text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
+                                            title="Delete course"
+                                        >
+                                            {deleting === course._id ? (
+                                                <div className="w-4 h-4 border-2 border-red-600 border-t-transparent rounded-full animate-spin" />
+                                            ) : (
+                                                <Trash2 className="w-4 h-4" />
+                                            )}
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         </div>

@@ -1,6 +1,6 @@
 import express from 'express';
 import { protectedRoutes } from '../../middleware/protectedRoutes.js';
-import { adminAuth } from '../../middleware/adminAuth.js';
+import { adminAuth, requireAdminOperation } from '../../middleware/adminAuth.js';
 import {
   getNotifications,
   getUnreadCount,
@@ -24,14 +24,14 @@ const router = express.Router();
 // ========================================
 // Admin Routes
 // ========================================
-router.get('/all', adminAuth, getAllNotifications);
-router.post('/broadcast', adminAuth, sendBroadcastNotification);
+router.get('/all', adminAuth, requireAdminOperation('notifications', 'view'), getAllNotifications);
+router.post('/broadcast', adminAuth, requireAdminOperation('notifications', 'create'), sendBroadcastNotification);
 // Targeted / section-specific send
 // POST /api/notifications/send
 // Body: { title, message, section, userIds?, filters?, type, icon, priority, actionUrl }
-router.post('/send', adminAuth, sendSectionNotification);
-router.delete('/:id/admin', adminAuth, deleteNotificationAdmin);
-router.patch('/:id/read/admin', adminAuth, markNotificationReadAdmin);
+router.post('/send', adminAuth, requireAdminOperation('notifications', 'create'), sendSectionNotification);
+router.delete('/:id/admin', adminAuth, requireAdminOperation('notifications', 'delete'), deleteNotificationAdmin);
+router.patch('/:id/read/admin', adminAuth, requireAdminOperation('notifications', 'edit'), markNotificationReadAdmin);
 
 // ========================================
 // Protected User Routes

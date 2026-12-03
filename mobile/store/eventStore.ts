@@ -41,6 +41,9 @@ export interface Event {
     };
     onlineMeetingLink?: string | null;
     category: string;
+    accessType?: 'free' | 'membership' | 'paid';
+    requiredMemberships?: string[];
+    isLocked?: boolean;
     isPaid: boolean;
     price: number;
     currency?: string;

@@ -1,6 +1,43 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
 
+export const ADMIN_MODULES = [
+    'users',
+    'memberships',
+    'plans',
+    'courses',
+    'podcasts',
+    'blogs',
+    'events',
+    'counseling',
+    'bookings',
+    'products',
+    'orders',
+    'coupons',
+    'community',
+    'notifications',
+    'support',
+    'analytics',
+    'revenue',
+    'referrals',
+    'ai_recommendations',
+    'settings',
+];
+
+export const ADMIN_OPERATIONS = ['view', 'create', 'edit', 'delete'];
+
+const LEGACY_PERMISSION_MAP = {
+    manage_users: ['users', 'memberships', 'plans'],
+    manage_courses: ['courses'],
+    manage_events: ['events'],
+    manage_community: ['community'],
+    manage_shop: ['products', 'coupons'],
+    manage_orders: ['orders'],
+    manage_content: ['podcasts', 'blogs', 'bookings', 'counseling', 'support', 'notifications'],
+    manage_admins: ['settings'],
+    view_analytics: ['analytics', 'revenue'],
+};
+
 const adminSchema = new mongoose.Schema({
     name: {
         type: String,
@@ -23,7 +60,12 @@ const adminSchema = new mongoose.Schema({
         enum: ['super_admin', 'admin'],
         default: 'admin'
     },
-    // Specific permissions for 'admin' role
+    roleLabel: {
+        type: String,
+        trim: true,
+        default: ''
+    },
+    // Specific permissions for 'admin' role (legacy coarse permissions)
     // 'super_admin' has all permissions implicitly
     permissions: [{
         type: String,
@@ -39,6 +81,12 @@ const adminSchema = new mongoose.Schema({
             'view_analytics'
         ]
     }],
+    // Granular per-module, per-operation permissions:
+    // { [moduleKey]: { view: Boolean, create: Boolean, edit: Boolean, delete: Boolean } }
+    operationPermissions: {
+        type: mongoose.Schema.Types.Mixed,
+        default: () => ({})
+    },
     isActive: {
         type: Boolean,
         default: true
@@ -73,7 +121,35 @@ adminSchema.methods.comparePassword = async function (enteredPassword) {
 // Check permission
 adminSchema.methods.hasPermission = function (permission) {
     if (this.role === 'super_admin') return true;
-    return this.permissions.includes(permission);
+    return Array.isArray(this.permissions) && this.permissions.includes(permission);
+};
+
+// Check granular module + operation permission (falls back to legacy coarse permissions if operationPermissions isn't configured for that module)
+adminSchema.methods.hasOperationPermission = function (moduleKey, operation = 'view') {
+    if (this.role === 'super_admin') return true;
+    const opPerms = this.operationPermissions && typeof this.operationPermissions === 'object'
+        ? this.operationPermissions
+        : {};
+    const moduleConfig = opPerms[moduleKey];
+    if (moduleConfig && typeof moduleConfig === 'object') {
+        if (moduleConfig[operation] === true) return true;
+        // If explicit module config exists with booleans, respect explicit denial
+        if (ADMIN_OPERATIONS.some((op) => typeof moduleConfig[op] === 'boolean')) {
+            return false;
+        }
+    }
+    // Fallback for legacy admins created before granular permissions
+    const legacyPerms = Array.isArray(this.permissions) ? this.permissions : [];
+    for (const legacyPerm of legacyPerms) {
+        const mappedModules = LEGACY_PERMISSION_MAP[legacyPerm] || [];
+        if (mappedModules.includes(moduleKey)) {
+            if (moduleKey === 'analytics' || moduleKey === 'revenue') {
+                return operation === 'view';
+            }
+            return true;
+        }
+    }
+    return false;
 };
 
 const Admin = mongoose.model('Admin', adminSchema);
